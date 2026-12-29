@@ -18,6 +18,10 @@ tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"
 axum = { version = "0.8", features = ["ws", "macros"] }
 tower = "0.5"
 tower-http = { version = "0.6", features = ["trace", "timeout", "limit", "set-header"] }
+tokio-tungstenite = "0.26"
+futures-util = "0.3"
+bytes = "1"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "socks", "gzip", "brotli", "stream"] }
 sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "migrate", "macros"] }
 aes-gcm = "0.10"
 argon2 = "0.5"

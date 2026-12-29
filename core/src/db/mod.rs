@@ -402,6 +402,95 @@ impl Database {
         .await
     }
 
+    /// 更新账号登录凭据密文并自增版本号；`None` 字段保持原值。
+    pub async fn update_account_credentials(
+        &self,
+        id: i64,
+        update: AccountCredentialsUpdate,
+        now: i64,
+    ) -> Result<Account, DbError> {
+        self.with_write_tx(move |conn| {
+            Box::pin(async move {
+                let result = sqlx::query(
+                    "UPDATE accounts SET auth_token_enc = COALESCE(?, auth_token_enc), integrity_token_enc = COALESCE(?, integrity_token_enc), integrity_expires_at = COALESCE(?, integrity_expires_at), cookies_enc = COALESCE(?, cookies_enc), twitch_user_id = COALESCE(?, twitch_user_id), login = COALESCE(?, login), version = version + 1, updated_at = ? WHERE id = ?",
+                )
+                .bind(update.auth_token_enc.as_deref())
+                .bind(update.integrity_token_enc.as_deref())
+                .bind(update.integrity_expires_at)
+                .bind(update.cookies_enc.as_deref())
+                .bind(update.twitch_user_id.as_deref())
+                .bind(update.login.as_deref())
+                .bind(now)
+                .bind(id)
+                .execute(&mut *conn)
+                .await?;
+                if result.rows_affected() == 0 {
+                    return Err(DbError::NotFound);
+                }
+                fetch_account_by_id(&mut *conn, id)
+                    .await?
+                    .ok_or(DbError::NotFound)
+            })
+        })
+        .await
+    }
+
+    /// 写入一次性 Helper 口令哈希（仅存摘要，不存明文）。
+    pub async fn create_helper_nonce(
+        &self,
+        nonce_hash: &str,
+        account_id: i64,
+        expires_at: i64,
+    ) -> Result<(), DbError> {
+        let nonce_hash = nonce_hash.to_string();
+        self.with_write_tx(move |conn| {
+            Box::pin(async move {
+                sqlx::query(
+                    "INSERT INTO helper_nonces (nonce_hash, account_id, expires_at, used_at) VALUES (?, ?, ?, NULL)",
+                )
+                .bind(&nonce_hash)
+                .bind(account_id)
+                .bind(expires_at)
+                .execute(&mut *conn)
+                .await?;
+                Ok(())
+            })
+        })
+        .await
+    }
+
+    /// 原子消费一次性 Helper 口令：仅当未使用且未过期时写入 `used_at` 并返回记录。
+    pub async fn consume_helper_nonce(
+        &self,
+        nonce_hash: &str,
+        now: i64,
+    ) -> Result<Option<HelperNonceRecord>, DbError> {
+        let nonce_hash = nonce_hash.to_string();
+        self.with_write_tx(move |conn| {
+            Box::pin(async move {
+                let result = sqlx::query(
+                    "UPDATE helper_nonces SET used_at = ? WHERE nonce_hash = ? AND used_at IS NULL AND expires_at > ?",
+                )
+                .bind(now)
+                .bind(&nonce_hash)
+                .bind(now)
+                .execute(&mut *conn)
+                .await?;
+                if result.rows_affected() == 0 {
+                    return Ok(None);
+                }
+                let record = sqlx::query_as::<_, HelperNonceRecord>(
+                    "SELECT nonce_hash, account_id, expires_at, used_at FROM helper_nonces WHERE nonce_hash = ?",
+                )
+                .bind(&nonce_hash)
+                .fetch_one(&mut *conn)
+                .await?;
+                Ok(Some(record))
+            })
+        })
+        .await
+    }
+
     /// 写入一条审计日志并返回自增 ID。
     pub async fn insert_audit_log(&self, entry: NewAuditLog, now: i64) -> Result<i64, DbError> {
         self.with_write_tx(move |conn| {
@@ -721,6 +810,37 @@ impl<'r> FromRow<'r, SqliteRow> for AdminSessionRecord {
             last_seen_at: row.try_get("last_seen_at")?,
             expires_at: row.try_get("expires_at")?,
             revoked_at: row.try_get("revoked_at")?,
+        })
+    }
+}
+
+/// 账号登录凭据更新入参：全部字段可选，`None` 表示保持原值。
+#[derive(Debug, Clone, Default)]
+pub struct AccountCredentialsUpdate {
+    pub auth_token_enc: Option<String>,
+    pub integrity_token_enc: Option<String>,
+    pub integrity_expires_at: Option<i64>,
+    pub cookies_enc: Option<String>,
+    pub twitch_user_id: Option<String>,
+    pub login: Option<String>,
+}
+
+/// 已消费的一次性 Helper 口令记录。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HelperNonceRecord {
+    pub nonce_hash: String,
+    pub account_id: i64,
+    pub expires_at: i64,
+    pub used_at: Option<i64>,
+}
+
+impl<'r> FromRow<'r, SqliteRow> for HelperNonceRecord {
+    fn from_row(row: &'r SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            nonce_hash: row.try_get("nonce_hash")?,
+            account_id: row.try_get("account_id")?,
+            expires_at: row.try_get("expires_at")?,
+            used_at: row.try_get("used_at")?,
         })
     }
 }

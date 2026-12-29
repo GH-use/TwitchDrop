@@ -2,6 +2,7 @@
 
 pub mod account_routes;
 pub mod auth_routes;
+pub mod browser_routes;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -10,13 +11,15 @@ use axum::extract::FromRequestParts;
 use axum::http::request::Parts;
 use axum::http::{header, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{any, delete, get, post};
 use axum::{Json, Router};
+use dashmap::DashMap;
 use tower_http::limit::RequestBodyLimitLayer;
 use tower_http::timeout::TimeoutLayer;
 use tower_http::trace::TraceLayer;
 
 use crate::auth;
+use crate::browser_client::BrowserClient;
 use crate::config::Config;
 use crate::crypto::{constant_time_eq, hash_token, CryptoBox};
 use crate::db::{Database, DbError};
@@ -34,6 +37,8 @@ pub struct AppState {
     pub trust_proxy_headers: bool,
     pub cf_access_header: Option<String>,
     pub session_ttl_secs: i64,
+    pub browser_client: BrowserClient,
+    pub browser_sessions: Arc<DashMap<String, i64>>,
 }
 
 impl AppState {
@@ -47,6 +52,11 @@ impl AppState {
             trust_proxy_headers: config.trust_proxy_headers,
             cf_access_header: config.cf_access_header.clone(),
             session_ttl_secs: auth::SESSION_TTL_SECS,
+            browser_client: BrowserClient::new(
+                config.browser_worker_url.clone(),
+                config.internal_secret.clone(),
+            ),
+            browser_sessions: Arc::new(DashMap::new()),
         }
     }
 }
@@ -59,6 +69,7 @@ pub enum ApiError {
     NotFound(String),
     Conflict(String),
     TooManyRequests { retry_after_secs: u64 },
+    BadGateway(String),
     Internal,
 }
 
@@ -74,6 +85,7 @@ impl IntoResponse for ApiError {
                 "登录失败次数过多，请稍后再试".to_string(),
                 Some(retry_after_secs),
             ),
+            ApiError::BadGateway(message) => (StatusCode::BAD_GATEWAY, message, None),
             ApiError::Internal => (
                 StatusCode::INTERNAL_SERVER_ERROR,
                 "内部服务错误".to_string(),
@@ -101,6 +113,18 @@ impl From<crate::crypto::CryptoError> for ApiError {
     fn from(err: crate::crypto::CryptoError) -> Self {
         tracing::error!(error = %err, "密码学操作失败");
         ApiError::Internal
+    }
+}
+
+impl From<crate::browser_client::BrowserClientError> for ApiError {
+    fn from(err: crate::browser_client::BrowserClientError) -> Self {
+        tracing::warn!(error = %err, "浏览器侧车请求失败");
+        match err {
+            crate::browser_client::BrowserClientError::NotFound => {
+                ApiError::NotFound("浏览器会话不存在".to_string())
+            }
+            other => ApiError::BadGateway(format!("浏览器侧车请求失败：{other}")),
+        }
     }
 }
 
@@ -171,6 +195,28 @@ pub fn build_router(state: AppState) -> Router {
                 .put(account_routes::update_account)
                 .delete(account_routes::delete_account),
         )
+        .route(
+            "/api/v1/accounts/{id}/login/browser",
+            post(browser_routes::create_browser_session),
+        )
+        .route(
+            "/api/v1/accounts/{id}/login/token",
+            post(browser_routes::import_auth_token),
+        )
+        .route(
+            "/api/v1/accounts/{id}/login/helper-token",
+            post(browser_routes::issue_helper_token),
+        )
+        .route(
+            "/api/v1/browser-sessions/{sid}",
+            get(browser_routes::get_browser_session)
+                .delete(browser_routes::delete_browser_session),
+        )
+        .route(
+            "/admin/browser-sessions/{sid}/{*rest}",
+            any(browser_routes::proxy_browser_session),
+        )
+        .route("/api/v1/helper/report", post(browser_routes::helper_report))
         .route("/api/v1/audit-logs", get(account_routes::list_audit_logs));
 
     let base_path = state.base_path.clone();
