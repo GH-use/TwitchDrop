@@ -1,6 +1,5 @@
 //! 浏览器侧车内网客户端：统一超时、内部令牌鉴权与 noVNC 上游地址安全校验。
 
-use std::str::FromStr;
 use std::time::Duration;
 
 use bytes::Bytes;

@@ -1,0 +1,266 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="td-base-path" content="__TWITCHDROP_BASE_PATH__">
+  <meta name="td-account-id" content="__TWITCHDROP_ACCOUNT_ID__">
+  <title>TwitchDrop 管理后台</title>
+  <link rel="stylesheet" href="__TWITCHDROP_BASE_PATH__/admin/assets/app.css">
+</head>
+<body>
+  <div id="toast" class="toast hidden"></div>
+
+  <section id="login-view" class="login-view">
+    <div class="login-card">
+      <h1>TwitchDrop 管理后台</h1>
+      <p class="muted">请输入管理员口令登录，多人可同时使用不同会话协作。</p>
+      <form id="login-form" class="stack">
+        <label for="login-password">管理员口令</label>
+        <input id="login-password" type="password" autocomplete="current-password" required>
+        <label for="login-operator">操作者标签（可选）</label>
+        <input id="login-operator" type="text" maxlength="64" placeholder="例如：运维-张三">
+        <div id="login-error" class="error-text hidden"></div>
+        <button type="submit" class="primary">登录</button>
+      </form>
+    </div>
+  </section>
+
+  <div id="app-view" class="hidden">
+    <header class="topbar">
+      <div class="brand">TwitchDrop 管理后台</div>
+      <div class="topbar-actions">
+        <span id="operator-label" class="muted"></span>
+        <button id="btn-open-diagnostics" type="button">一键无敏诊断</button>
+        <button id="btn-refresh" type="button">刷新</button>
+        <button id="btn-logout" type="button" class="danger">登出</button>
+      </div>
+    </header>
+
+    <main class="main">
+      <nav id="main-tabs" class="tabs">
+        <button type="button" data-tab="accounts" class="active">账号总览</button>
+        <button type="button" data-tab="claims">领奖历史</button>
+        <button type="button" data-tab="audits">审计日志</button>
+        <button type="button" data-tab="sessions">管理员会话</button>
+      </nav>
+
+      <section id="tab-accounts" class="tab-panel">
+        <div class="toolbar">
+          <button id="btn-create-account" type="button" class="primary">新增账号</button>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>login</th>
+                <th>启用</th>
+                <th>代理（脱敏）</th>
+                <th>凭据健康</th>
+                <th>实时状态</th>
+                <th>游戏 / 频道</th>
+                <th>心跳</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="accounts-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="tab-claims" class="tab-panel hidden">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>账号</th>
+                <th>游戏</th>
+                <th>掉宝</th>
+                <th>活动 ID</th>
+                <th>领取时间</th>
+              </tr>
+            </thead>
+            <tbody id="claims-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="tab-audits" class="tab-panel hidden">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>操作者</th>
+                <th>动作</th>
+                <th>目标</th>
+                <th>详情</th>
+                <th>时间</th>
+              </tr>
+            </thead>
+            <tbody id="audits-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="tab-sessions" class="tab-panel hidden">
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>会话 ID</th>
+                <th>操作者</th>
+                <th>来源 IP</th>
+                <th>创建时间</th>
+                <th>最近活跃</th>
+                <th>到期时间</th>
+                <th>当前</th>
+                <th>操作</th>
+              </tr>
+            </thead>
+            <tbody id="sessions-body"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section id="single-account" class="single-account hidden">
+        <div class="section-head">
+          <h2 id="single-title">账号详情</h2>
+          <div class="toolbar">
+            <a id="single-back-link" class="button-link" href="/admin">返回总览</a>
+            <button type="button" data-single-action="start">启动</button>
+            <button type="button" data-single-action="stop">停止</button>
+            <button type="button" data-single-action="refresh">强制刷新</button>
+            <button id="btn-single-login" type="button" class="primary">登录授权</button>
+          </div>
+        </div>
+        <div id="single-summary" class="summary-grid"></div>
+        <div id="single-progress" class="progress-box"></div>
+        <h3>最近领奖</h3>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>ID</th>
+                <th>账号</th>
+                <th>游戏</th>
+                <th>掉宝</th>
+                <th>活动 ID</th>
+                <th>领取时间</th>
+              </tr>
+            </thead>
+            <tbody id="single-claims-body"></tbody>
+          </table>
+        </div>
+        <h3>实时日志</h3>
+        <pre id="single-logs" class="log-box"></pre>
+      </section>
+    </main>
+  </div>
+
+  <div id="account-modal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-head">
+        <h2 id="account-modal-title">账号</h2>
+        <button type="button" data-close-account-modal>关闭</button>
+      </div>
+      <form id="account-form" class="stack">
+        <label for="account-login">login（Twitch 用户名）</label>
+        <input id="account-login" type="text" maxlength="64" required>
+
+        <label for="account-display-name">显示名称（可选）</label>
+        <input id="account-display-name" type="text" maxlength="64">
+
+        <label for="account-twitch-id">Twitch 用户 ID（可选）</label>
+        <input id="account-twitch-id" type="text" maxlength="64">
+
+        <label class="checkbox-label">
+          <input id="account-enabled" type="checkbox"> 启用自动调度
+        </label>
+
+        <label for="account-priority-games">优先游戏列表（逗号分隔，可选）</label>
+        <input id="account-priority-games" type="text" placeholder="例如：Escape from Tarkov, Rust">
+
+        <label for="account-proxy-mode">代理设置</label>
+        <select id="account-proxy-mode">
+          <option value="keep">留空不修改（保留现有代理）</option>
+          <option value="clear">清空现有代理</option>
+          <option value="set">输入新代理覆盖</option>
+        </select>
+        <div id="account-proxy-hint" class="muted"></div>
+        <input id="account-proxy-input" type="text" placeholder="http://user:pass@host:8080 或 socks5://host:1080">
+
+        <div id="account-form-error-box" class="error-box hidden">
+          <span id="account-form-error-text"></span>
+          <button id="btn-conflict-refresh" type="button" class="primary hidden">刷新列表</button>
+        </div>
+
+        <div class="modal-actions">
+          <button type="submit" class="primary">保存</button>
+          <button type="button" data-close-account-modal>取消</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="login-modal" class="modal hidden">
+    <div class="modal-card wide">
+      <div class="modal-head">
+        <h2 id="login-modal-title">账号登录</h2>
+        <button id="login-modal-close" type="button">关闭</button>
+      </div>
+
+      <section class="login-section">
+        <h3>方式一：内嵌浏览器交互登录</h3>
+        <p class="muted">按钮会在服务端浏览器中打开 Twitch 登录页，登录后自动回传并加密保存凭据。</p>
+        <div class="toolbar">
+          <button id="browser-login-open" type="button" class="primary">启动内嵌浏览器登录</button>
+          <a id="browser-login-link" class="button-link hidden" href="#" target="_blank" rel="noopener">新标签打开 noVNC</a>
+          <button id="browser-login-close" type="button" class="danger hidden">关闭浏览器会话</button>
+        </div>
+        <div id="browser-login-status" class="muted"></div>
+        <div id="browser-login-frame-wrap" class="frame-wrap hidden">
+          <iframe id="browser-login-frame" title="noVNC 交互登录" allowfullscreen></iframe>
+        </div>
+      </section>
+
+      <section class="login-section">
+        <h3>方式二：直接导入 auth-token</h3>
+        <textarea id="token-input" rows="3" placeholder="粘贴 auth-token"></textarea>
+        <div class="toolbar">
+          <button id="token-submit" type="button" class="primary">导入并触发续期</button>
+        </div>
+      </section>
+
+      <section class="login-section">
+        <h3>方式三：一次性 Helper 上报口令</h3>
+        <p class="muted">签发一次性口令后，在本地 Helper 中填写上报地址与口令即可提交凭据。</p>
+        <div class="toolbar">
+          <button id="helper-issue" type="button" class="primary">签发一次性口令</button>
+          <button id="helper-copy" type="button">复制上报信息</button>
+        </div>
+        <div id="helper-output" class="code-box hidden">
+          <pre id="helper-output-text"></pre>
+        </div>
+      </section>
+    </div>
+  </div>
+
+  <div id="diagnostics-modal" class="modal hidden">
+    <div class="modal-card wide">
+      <div class="modal-head">
+        <h2>一键无敏诊断</h2>
+        <button id="diagnostics-modal-close" type="button">关闭</button>
+      </div>
+      <div class="toolbar">
+        <button id="diagnostics-copy" type="button" class="primary">复制诊断文本</button>
+      </div>
+      <pre id="diagnostics-text" class="log-box"></pre>
+    </div>
+  </div>
+
+  <script src="__TWITCHDROP_BASE_PATH__/admin/assets/app.js"></script>
+</body>
+</html>

@@ -4,6 +4,7 @@ pub mod account_routes;
 pub mod auth_routes;
 pub mod browser_routes;
 pub mod miner_routes;
+pub mod ui_routes;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -199,6 +200,9 @@ async fn healthz() -> Json<serde_json::Value> {
 pub fn build_router(state: AppState) -> Router {
     let api = Router::new()
         .route("/healthz", get(healthz))
+        .route("/admin", get(ui_routes::admin_index))
+        .route("/admin/assets/{file}", get(ui_routes::admin_asset))
+        .route("/accounts/{id}", get(ui_routes::account_view))
         .route("/api/v1/auth/login", post(auth_routes::login))
         .route("/api/v1/auth/logout", post(auth_routes::logout))
         .route("/api/v1/auth/sessions", get(auth_routes::list_sessions))
@@ -245,7 +249,8 @@ pub fn build_router(state: AppState) -> Router {
             post(miner_routes::account_action),
         )
         .route("/accounts/{id}/events", get(miner_routes::account_events))
-        .route("/api/v1/audit-logs", get(account_routes::list_audit_logs));
+        .route("/api/v1/audit-logs", get(account_routes::list_audit_logs))
+        .route("/api/v1/diagnostics", get(crate::diag::diagnostics));
 
     let base_path = state.base_path.clone();
     let app = if base_path.is_empty() {

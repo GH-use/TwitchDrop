@@ -30,18 +30,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          shopt -s nullglob
           has_rust=false
-          has_js_assets=false
+          has_web_assets=false
           has_browser_worker=false
           if [ -f Cargo.toml ]; then has_rust=true; fi
-          if [ -f core/assets/app.js ]; then has_js_assets=true; fi
+          web_js=(core/assets/*.js)
+          if [ ${#web_js[@]} -gt 0 ]; then has_web_assets=true; fi
           if [ -f browser-worker/package.json ]; then has_browser_worker=true; fi
           {
             echo "has_rust=$has_rust"
-            echo "has_js_assets=$has_js_assets"
+            echo "has_web_assets=$has_web_assets"
             echo "has_browser_worker=$has_browser_worker"
           } >> "$GITHUB_OUTPUT"
-          echo "探测结果：rust=$has_rust js_assets=$has_js_assets browser_worker=$has_browser_worker"
+          echo "探测结果：rust=$has_rust web_assets=$has_web_assets browser_worker=$has_browser_worker"
 
       - name: 隐私与红线静态检查（硬门禁）
         timeout-minutes: 1
@@ -103,7 +105,7 @@ jobs:
           fi
 
       - name: 准备 Node 运行时
-        if: steps.probe.outputs.has_browser_worker == 'true' || steps.probe.outputs.has_js_assets == 'true'
+        if: steps.probe.outputs.has_browser_worker == 'true' || steps.probe.outputs.has_web_assets == 'true'
         timeout-minutes: 2
         uses: actions/setup-node@v7
         with:
@@ -111,15 +113,20 @@ jobs:
           package-manager-cache: false
 
       - name: Node 语法检查与 Worker 行为测试（硬阻断）
-        if: steps.probe.outputs.has_browser_worker == 'true' || steps.probe.outputs.has_js_assets == 'true'
+        if: steps.probe.outputs.has_browser_worker == 'true' || steps.probe.outputs.has_web_assets == 'true'
         timeout-minutes: 2
         shell: bash
         run: |
           set -euo pipefail
-          if [ -f core/assets/app.js ]; then
-            node --check core/assets/app.js
-          fi
           shopt -s nullglob
+          web_js=(core/assets/*.js)
+          if [ ${#web_js[@]} -eq 0 ]; then
+            echo "未发现内嵌前端 JS 文件，跳过语法检查。"
+          else
+            for f in "${web_js[@]}"; do
+              node --check "$f"
+            done
+          fi
           files=(browser-worker/src/*.mjs)
           if [ ${#files[@]} -eq 0 ]; then
             echo "未发现 Worker 源码文件，跳过语法检查。"

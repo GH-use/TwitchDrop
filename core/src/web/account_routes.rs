@@ -130,7 +130,7 @@ fn validate_proxy_url(raw: &str) -> Result<String, ApiError> {
     Ok(trimmed.to_string())
 }
 
-fn mask_proxy_url(plain: &str) -> Option<String> {
+pub(crate) fn mask_proxy_url(plain: &str) -> Option<String> {
     let parsed = Url::parse(plain).ok()?;
     let host = parsed.host_str()?;
     let port_part = parsed
