@@ -251,6 +251,48 @@ test('交互会话经历 pending 到 completed 并支持 DELETE 回收', { timeo
   }
 });
 
+test('proxy_url 省略、null 或空串允许无代理直连且非法协议仍被拒绝', { timeout: 10000 }, async () => {
+  const { driver, state } = createMockDriver(1);
+  const worker = createWorkerServer({
+    internalSecret: SECRET,
+    driver,
+    host: '127.0.0.1',
+    port: 0,
+    maxSessions: 5,
+  });
+  const address = await worker.listen();
+  try {
+    for (const payload of [
+      { account_id: 'direct-1', timeout_secs: 60 },
+      { account_id: 'direct-2', proxy_url: null, timeout_secs: 60 },
+      { account_id: 'direct-3', proxy_url: '', timeout_secs: 60 },
+    ]) {
+      const created = await httpRequest(
+        address,
+        'POST',
+        '/internal/sessions/interactive',
+        authHeaders(),
+        payload,
+      );
+      assert.equal(created.status, 201);
+    }
+    assert.ok(state.started.length === 3);
+    assert.ok(state.started.every((item) => item.proxyUrl === ''));
+
+    const invalid = await httpRequest(
+      address,
+      'POST',
+      '/internal/sessions/interactive',
+      authHeaders(),
+      { account_id: 'direct-4', proxy_url: 'ftp://proxy.example.test:21', timeout_secs: 60 },
+    );
+    assert.equal(invalid.status, 400);
+    assert.equal(invalid.json.error, 'invalid_proxy_url');
+  } finally {
+    await worker.close();
+  }
+});
+
 test('交互会话并发上限拒绝且超时会自动过期回收', { timeout: 10000 }, async () => {
   const { driver, state } = createMockDriver(1);
   const worker = createWorkerServer({

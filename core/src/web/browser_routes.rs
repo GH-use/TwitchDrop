@@ -1,5 +1,7 @@
 //! 浏览器交互登录、同端口 noVNC 反代、`auth-token` 导入与一次性 Helper 上报路由。
 
+use std::time::Duration;
+
 use axum::body::{to_bytes, Body};
 use axum::extract::ws::{Message as AxumWsMessage, WebSocket, WebSocketUpgrade};
 use axum::extract::{FromRequestParts, Path, State};
@@ -25,6 +27,8 @@ pub const HELPER_TOKEN_HEADER: &str = "X-TwitchDrop-Helper-Token";
 pub const HELPER_NONCE_TTL_SECS: i64 = 600;
 /// HTTP 反代请求体上限（字节）。
 const PROXY_BODY_LIMIT_BYTES: usize = 1024 * 1024;
+/// WebSocket 上游握手超时（秒）。
+const WS_CONNECT_TIMEOUT_SECS: u64 = 15;
 
 #[derive(Debug, Deserialize)]
 pub struct LoginTokenRequest {
@@ -379,9 +383,14 @@ async fn handle_websocket_proxy(
     client_socket: WebSocket,
     upstream_request: tokio_tungstenite::tungstenite::http::Request<()>,
 ) {
-    let upstream = match connect_async(upstream_request).await {
-        Ok((stream, _)) => stream,
-        Err(_) => {
+    let upstream = match tokio::time::timeout(
+        Duration::from_secs(WS_CONNECT_TIMEOUT_SECS),
+        connect_async(upstream_request),
+    )
+    .await
+    {
+        Ok(Ok((stream, _))) => stream,
+        _ => {
             let mut socket = client_socket;
             let _ = socket.send(AxumWsMessage::Close(None)).await;
             return;

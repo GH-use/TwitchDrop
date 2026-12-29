@@ -11,6 +11,7 @@ use sqlx::sqlite::SqliteJournalMode;
 use sqlx::sqlite::SqlitePoolOptions;
 use sqlx::sqlite::SqliteRow;
 use sqlx::sqlite::SqliteSynchronous;
+use serde::Serialize;
 use sqlx::{FromRow, Row, SqliteConnection, SqlitePool};
 use thiserror::Error;
 
@@ -491,6 +492,70 @@ impl Database {
         .await
     }
 
+    /// 幂等记录掉宝领奖：首次写入返回 `Ok(true)`，重复记录返回 `Ok(false)`。
+    pub async fn record_drop_claim(
+        &self,
+        account_id: i64,
+        campaign_id: &str,
+        benefit_id: &str,
+        game_name: Option<&str>,
+        drop_name: Option<&str>,
+        now: i64,
+    ) -> Result<bool, DbError> {
+        let campaign_id = campaign_id.to_string();
+        let benefit_id = benefit_id.to_string();
+        let game_name = game_name.map(|value| value.to_string());
+        let drop_name = drop_name.map(|value| value.to_string());
+        self.with_write_tx(move |conn| {
+            Box::pin(async move {
+                let result = sqlx::query(
+                    "INSERT OR IGNORE INTO drop_claims (account_id, campaign_id, benefit_id, game_name, drop_name, claimed_at) VALUES (?, ?, ?, ?, ?, ?)",
+                )
+                .bind(account_id)
+                .bind(&campaign_id)
+                .bind(&benefit_id)
+                .bind(game_name.as_deref())
+                .bind(drop_name.as_deref())
+                .bind(now)
+                .execute(&mut *conn)
+                .await?;
+                Ok(result.rows_affected() > 0)
+            })
+        })
+        .await
+    }
+
+    /// 分页读取领奖记录（按 ID 倒序），可按账号过滤。
+    pub async fn list_drop_claims(
+        &self,
+        account_id: Option<i64>,
+        limit: i64,
+        offset: i64,
+    ) -> Result<Vec<DropClaimRecord>, DbError> {
+        let records = match account_id {
+            Some(account_id) => {
+                sqlx::query_as::<_, DropClaimRecord>(
+                    "SELECT id, account_id, campaign_id, benefit_id, game_name, drop_name, claimed_at FROM drop_claims WHERE account_id = ? ORDER BY id DESC LIMIT ? OFFSET ?",
+                )
+                .bind(account_id)
+                .bind(limit)
+                .bind(offset)
+                .fetch_all(&self.read_pool)
+                .await?
+            }
+            None => {
+                sqlx::query_as::<_, DropClaimRecord>(
+                    "SELECT id, account_id, campaign_id, benefit_id, game_name, drop_name, claimed_at FROM drop_claims ORDER BY id DESC LIMIT ? OFFSET ?",
+                )
+                .bind(limit)
+                .bind(offset)
+                .fetch_all(&self.read_pool)
+                .await?
+            }
+        };
+        Ok(records)
+    }
+
     /// 写入一条审计日志并返回自增 ID。
     pub async fn insert_audit_log(&self, entry: NewAuditLog, now: i64) -> Result<i64, DbError> {
         self.with_write_tx(move |conn| {
@@ -841,6 +906,32 @@ impl<'r> FromRow<'r, SqliteRow> for HelperNonceRecord {
             account_id: row.try_get("account_id")?,
             expires_at: row.try_get("expires_at")?,
             used_at: row.try_get("used_at")?,
+        })
+    }
+}
+
+/// 掉宝领奖记录。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DropClaimRecord {
+    pub id: i64,
+    pub account_id: i64,
+    pub campaign_id: String,
+    pub benefit_id: String,
+    pub game_name: Option<String>,
+    pub drop_name: Option<String>,
+    pub claimed_at: i64,
+}
+
+impl<'r> FromRow<'r, SqliteRow> for DropClaimRecord {
+    fn from_row(row: &'r SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            account_id: row.try_get("account_id")?,
+            campaign_id: row.try_get("campaign_id")?,
+            benefit_id: row.try_get("benefit_id")?,
+            game_name: row.try_get("game_name")?,
+            drop_name: row.try_get("drop_name")?,
+            claimed_at: row.try_get("claimed_at")?,
         })
     }
 }

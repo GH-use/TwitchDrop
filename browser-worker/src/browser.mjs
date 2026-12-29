@@ -47,6 +47,20 @@ export function validateProxyUrl(value) {
   }
 }
 
+export function normalizeProxyUrl(value) {
+  if (value === undefined || value === null) {
+    return '';
+  }
+  if (typeof value !== 'string') {
+    return null;
+  }
+  const trimmed = value.trim();
+  if (trimmed === '') {
+    return '';
+  }
+  return validateProxyUrl(trimmed) ? trimmed : null;
+}
+
 export function getFreePort() {
   return new Promise((resolve, reject) => {
     const server = createNetServer();
@@ -272,7 +286,7 @@ export function createPlaywrightDriver() {
 
       const run = async () => {
         const { firefox } = await import('playwright-core');
-        const proxy = parseProxyForPlaywright(proxyUrl);
+        const proxy = proxyUrl ? parseProxyForPlaywright(proxyUrl) : undefined;
         browser = await firefox.launch({
           headless: false,
           env: {
@@ -281,7 +295,7 @@ export function createPlaywrightDriver() {
             MOZ_DISABLE_CONTENT_SANDBOX: '1',
           },
         });
-        const context = await browser.newContext({ proxy });
+        const context = await browser.newContext(proxy ? { proxy } : {});
         const page = await context.newPage();
         await page.goto(TWITCH_LOGIN_URL, { waitUntil: 'domcontentloaded', timeout: timeoutMs });
         const deadline = Date.now() + timeoutMs;
@@ -313,7 +327,7 @@ export function createPlaywrightDriver() {
       const workDir = await mkdtemp(join(tmpdir(), 'twitchdrop-integrity-'));
       let browser = null;
       try {
-        const proxy = parseProxyForPlaywright(proxyUrl);
+        const proxy = proxyUrl ? parseProxyForPlaywright(proxyUrl) : undefined;
         browser = await firefox.launch({
           headless: true,
           env: {
@@ -321,7 +335,7 @@ export function createPlaywrightDriver() {
             MOZ_DISABLE_CONTENT_SANDBOX: '1',
           },
         });
-        const context = await browser.newContext({ proxy });
+        const context = await browser.newContext(proxy ? { proxy } : {});
         const cookies = parseCookieList(cookiesJson);
         if (cookies.length > 0) {
           await context.addCookies(cookies);

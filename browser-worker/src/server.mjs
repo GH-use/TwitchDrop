@@ -6,7 +6,7 @@ import { createServer, request as httpRequest } from 'node:http';
 import { connect } from 'node:net';
 import { pathToFileURL } from 'node:url';
 
-import { createPlaywrightDriver, SessionError, SessionManager, validateProxyUrl } from './browser.mjs';
+import { createPlaywrightDriver, normalizeProxyUrl, SessionError, SessionManager } from './browser.mjs';
 
 const TOKEN_HEADER = 'x-twitchdrop-internal-token';
 const DEFAULT_TIMEOUT_SECS = 180;
@@ -93,7 +93,8 @@ async function handleCreateInteractive(req, res, manager) {
     sendJson(res, 400, { error: 'invalid_account_id' });
     return;
   }
-  if (!validateProxyUrl(body.proxy_url)) {
+  const proxyUrl = normalizeProxyUrl(body.proxy_url);
+  if (proxyUrl === null) {
     sendJson(res, 400, { error: 'invalid_proxy_url' });
     return;
   }
@@ -105,7 +106,7 @@ async function handleCreateInteractive(req, res, manager) {
   try {
     const snapshot = await manager.createInteractiveSession({
       accountId,
-      proxyUrl: body.proxy_url.trim(),
+      proxyUrl,
       timeoutSecs,
     });
     sendJson(res, 201, {
@@ -130,7 +131,8 @@ async function handleIntegrityRefresh(req, res, manager) {
     sendJson(res, 400, { error: error.message === 'payload_too_large' ? 'payload_too_large' : 'invalid_json' });
     return;
   }
-  if (!validateProxyUrl(body.proxy_url)) {
+  const proxyUrl = normalizeProxyUrl(body.proxy_url);
+  if (proxyUrl === null) {
     sendJson(res, 400, { error: 'invalid_proxy_url' });
     return;
   }
@@ -146,7 +148,7 @@ async function handleIntegrityRefresh(req, res, manager) {
   }
   try {
     const credentials = await manager.refreshIntegrity({
-      proxyUrl: body.proxy_url.trim(),
+      proxyUrl,
       cookiesJson,
       timeoutMs: Math.round(timeoutSecs * 1000),
     });

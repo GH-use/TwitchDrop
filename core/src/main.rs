@@ -47,6 +47,10 @@ async fn run() -> Result<(), String> {
     let bind_addr = config.bind;
     let base_path = config.base_path.clone();
     let state = AppState::from_config(db, &config);
+    let miner = state.miner.clone();
+    if let Err(err) = miner.start_enabled_accounts().await {
+        tracing::warn!(error = %err, "启动已启用账号调度失败");
+    }
     let app = build_router(state);
     let listener = TcpListener::bind(bind_addr)
         .await
@@ -59,6 +63,7 @@ async fn run() -> Result<(), String> {
     .with_graceful_shutdown(shutdown_signal())
     .await
     .map_err(|err| format!("HTTP 服务异常退出：{err}"))?;
+    miner.shutdown().await;
     tracing::info!("HTTP 服务已优雅停机");
     Ok(())
 }

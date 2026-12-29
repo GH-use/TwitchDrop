@@ -3,6 +3,7 @@
 pub mod account_routes;
 pub mod auth_routes;
 pub mod browser_routes;
+pub mod miner_routes;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,6 +24,7 @@ use crate::browser_client::BrowserClient;
 use crate::config::Config;
 use crate::crypto::{constant_time_eq, hash_token, CryptoBox};
 use crate::db::{Database, DbError};
+use crate::miner::{MinerManager, MinerOptions};
 
 /// 管理员会话活跃时间的写库节流间隔（秒）。
 pub const ADMIN_SESSION_TOUCH_INTERVAL_SECS: i64 = 60;
@@ -39,24 +41,43 @@ pub struct AppState {
     pub session_ttl_secs: i64,
     pub browser_client: BrowserClient,
     pub browser_sessions: Arc<DashMap<String, i64>>,
+    pub miner: MinerManager,
 }
 
 impl AppState {
-    /// 由启动配置构造共享状态。
+    /// 由启动配置构造共享状态（使用默认调度参数）。
     pub fn from_config(db: Database, config: &Config) -> Self {
+        Self::from_config_with_miner_options(db, config, MinerOptions::default())
+    }
+
+    /// 由启动配置与自定义调度参数构造共享状态（供测试缩短周期）。
+    pub fn from_config_with_miner_options(
+        db: Database,
+        config: &Config,
+        miner_options: MinerOptions,
+    ) -> Self {
+        let crypto = Arc::new(CryptoBox::from_zeroizing(config.master_key.clone()));
+        let browser_client = BrowserClient::new(
+            config.browser_worker_url.clone(),
+            config.internal_secret.clone(),
+        );
+        let miner = MinerManager::new(
+            db.clone(),
+            crypto.clone(),
+            browser_client.clone(),
+            miner_options,
+        );
         Self {
             db,
-            crypto: Arc::new(CryptoBox::from_zeroizing(config.master_key.clone())),
+            crypto,
             limiter: Arc::new(auth::LoginLimiter::new()),
             base_path: config.base_path.clone(),
             trust_proxy_headers: config.trust_proxy_headers,
             cf_access_header: config.cf_access_header.clone(),
             session_ttl_secs: auth::SESSION_TTL_SECS,
-            browser_client: BrowserClient::new(
-                config.browser_worker_url.clone(),
-                config.internal_secret.clone(),
-            ),
+            browser_client,
             browser_sessions: Arc::new(DashMap::new()),
+            miner,
         }
     }
 }
@@ -217,6 +238,13 @@ pub fn build_router(state: AppState) -> Router {
             any(browser_routes::proxy_browser_session),
         )
         .route("/api/v1/helper/report", post(browser_routes::helper_report))
+        .route("/api/v1/drops/claims", get(miner_routes::list_drop_claims))
+        .route("/accounts/{id}/status", get(miner_routes::account_status))
+        .route(
+            "/accounts/{id}/actions/{action}",
+            post(miner_routes::account_action),
+        )
+        .route("/accounts/{id}/events", get(miner_routes::account_events))
         .route("/api/v1/audit-logs", get(account_routes::list_audit_logs));
 
     let base_path = state.base_path.clone();

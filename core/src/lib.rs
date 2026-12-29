@@ -6,4 +6,6 @@ pub mod browser_client;
 pub mod config;
 pub mod crypto;
 pub mod db;
+pub mod miner;
+pub mod twitch;
 pub mod web;
