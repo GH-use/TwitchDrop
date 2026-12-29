@@ -1,0 +1,146 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  linux-amd64:
+    name: linux/amd64 质量门禁
+    runs-on: ubuntu-latest
+    env:
+      RUSTFLAGS: "--remap-path-prefix=$HOME=/home --remap-path-prefix=$PWD=/src"
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 探测项目结构
+        id: probe
+        shell: bash
+        run: |
+          set -euo pipefail
+          has_rust=false
+          has_js_assets=false
+          has_browser_worker=false
+          if [ -f Cargo.toml ]; then has_rust=true; fi
+          if [ -f core/assets/app.js ]; then has_js_assets=true; fi
+          if [ -f browser-worker/package.json ]; then has_browser_worker=true; fi
+          {
+            echo "has_rust=$has_rust"
+            echo "has_js_assets=$has_js_assets"
+            echo "has_browser_worker=$has_browser_worker"
+          } >> "$GITHUB_OUTPUT"
+          echo "探测结果：rust=$has_rust js_assets=$has_js_assets browser_worker=$has_browser_worker"
+
+      - name: 隐私与红线静态检查（硬门禁）
+        shell: bash
+        run: |
+          set -uo pipefail
+          fail=0
+          mark_fail() { echo "::error::$1"; fail=1; }
+
+          PRIV_RX="AI_COLLAB_""WORK""FLOW|AGENTS[.]""md|AGENT_RE""PORT|watch-""ci[.]""ps""1|watch-""ci[.]""sh"
+          D="[A-Za-z0-9._-]"
+          LOCAL_RX="([A-Za-z]:[\\\\/]Users[\\\\/]|/Users/${D}+/|/home/${D}+/)"
+          SECRET_RX="gh""p_[A-Za-z0-9]{20,}|github_""pat_[A-Za-z0-9_]{20,}|gh""o_[A-Za-z0-9]{20,}|AK""IA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+
+          if grep -En "$PRIV_RX" .gitignore; then
+            mark_fail ".gitignore 不得写入私有协作文件名"
+          fi
+
+          TRACKED_FILES="$(git ls-files)"
+          if [ -z "$TRACKED_FILES" ]; then
+            echo "暂未发现已跟踪文件，跳过文件内容扫描。"
+          else
+            while IFS= read -r f; do
+              [ -z "$f" ] && continue
+              [ -f "$f" ] || continue
+              if grep -En "$PRIV_RX" "$f"; then mark_fail "公开文件引用了私有协作文件名：$f"; fi
+              if grep -En "$LOCAL_RX" "$f"; then mark_fail "公开文件包含本机用户路径：$f"; fi
+              if grep -En "$SECRET_RX" "$f"; then mark_fail "公开文件包含疑似密钥前缀：$f"; fi
+            done <<< "$TRACKED_FILES"
+          fi
+
+          if [ -d core/src ]; then
+            if grep -RnE 'unsafe' core/src; then mark_fail "core/src 中存在 unsafe 相关代码"; fi
+            if grep -RnE 'sqlx::query!' core/src; then mark_fail "core/src 中使用了 sqlx::query! 编译期宏"; fi
+          fi
+
+          if [ "$fail" -ne 0 ]; then
+            echo "隐私与红线静态检查未通过。"
+            exit 1
+          fi
+          echo "隐私与红线静态检查通过。"
+
+          if [ ! -f Cargo.toml ] && [ ! -f core/assets/app.js ] && [ ! -f browser-worker/package.json ]; then
+            echo "Phase 0 CI baseline passed"
+          fi
+
+      - name: 准备 Rust 工具链
+        if: steps.probe.outputs.has_rust == 'true'
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: 缓存 Cargo 构建产物
+        if: steps.probe.outputs.has_rust == 'true'
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: cargo-linux-amd64-v1-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            cargo-linux-amd64-v1-
+
+      - name: 代码格式检查（非阻断）
+        if: steps.probe.outputs.has_rust == 'true'
+        continue-on-error: true
+        run: cargo fmt --check --all
+
+      - name: Clippy 静态检查（非阻断）
+        if: steps.probe.outputs.has_rust == 'true'
+        continue-on-error: true
+        run: cargo clippy --workspace --all-targets
+
+      - name: 运行 Rust 测试（硬阻断）
+        if: steps.probe.outputs.has_rust == 'true'
+        run: cargo test --workspace
+
+      - name: 构建 Rust Release 产物（硬阻断）
+        if: steps.probe.outputs.has_rust == 'true'
+        run: cargo build --release --workspace
+
+      - name: 前端脚本语法检查（硬阻断）
+        if: steps.probe.outputs.has_js_assets == 'true'
+        run: node --check core/assets/app.js
+
+      - name: 准备 Node 运行时
+        if: steps.probe.outputs.has_browser_worker == 'true'
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Worker 语法检查与行为测试（硬阻断）
+        if: steps.probe.outputs.has_browser_worker == 'true'
+        working-directory: browser-worker
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          files=(src/*.mjs)
+          if [ ${#files[@]} -eq 0 ]; then
+            echo "未发现 Worker 源码文件，跳过语法检查。"
+          else
+            for f in "${files[@]}"; do
+              node --check "$f"
+            done
+          fi
+          node --test

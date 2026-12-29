@@ -1,0 +1,29 @@
+# TwitchDrop 版本库忽略规则
+# 说明：仅忽略标准构建与运行产物，以及常见编辑器与系统临时文件。
+
+# ---------- Rust 构建产物 ----------
+/target
+**/target/
+
+# ---------- Node 依赖 ----------
+browser-worker/node_modules/
+
+# ---------- 本地环境与数据库 ----------
+.env
+*.db
+*.db-wal
+*.db-shm
+data/
+
+# ---------- 日志与临时文件 ----------
+*.log
+*.tmp
+*.swp
+
+# ---------- 编辑器与操作系统临时文件 ----------
+.idea/
+.vscode/
+*.iml
+.DS_Store
+Thumbs.db
+desktop.ini
