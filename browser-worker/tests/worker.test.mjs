@@ -98,9 +98,14 @@ function completeSession(state, sessionId, credentials) {
 }
 
 function createMockNovncUpstream() {
+  const sockets = new Set();
   const server = createServer((req, res) => {
     res.writeHead(200, { 'content-type': 'text/plain' });
     res.end('novnc-http-ok');
+  });
+  server.on('connection', (socket) => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
   });
   server.on('upgrade', (req, socket) => {
     socket.write('HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n');
@@ -111,12 +116,22 @@ function createMockNovncUpstream() {
   return new Promise((resolve) => {
     server.listen(0, '127.0.0.1', () => {
       const address = server.address();
-      resolve({ server, port: address.port });
+      resolve({
+        server,
+        port: address.port,
+        closeAll: () =>
+          new Promise((resolveClose) => {
+            for (const socket of sockets) {
+              socket.destroy();
+            }
+            server.close(() => resolveClose());
+          }),
+      });
     });
   });
 }
 
-test('health 免鉴权且受保护路由强制校验内部令牌', async () => {
+test('health 免鉴权且受保护路由强制校验内部令牌', { timeout: 10000 }, async () => {
   const { driver } = createMockDriver(1);
   const worker = createWorkerServer({ internalSecret: SECRET, driver, host: '127.0.0.1', port: 0 });
   const address = await worker.listen();
@@ -150,7 +165,7 @@ test('health 免鉴权且受保护路由强制校验内部令牌', async () => {
   }
 });
 
-test('交互会话经历 pending 到 completed 并支持 DELETE 回收', async () => {
+test('交互会话经历 pending 到 completed 并支持 DELETE 回收', { timeout: 10000 }, async () => {
   const { driver, state } = createMockDriver(1);
   const worker = createWorkerServer({ internalSecret: SECRET, driver, host: '127.0.0.1', port: 0 });
   const address = await worker.listen();
@@ -233,7 +248,7 @@ test('交互会话经历 pending 到 completed 并支持 DELETE 回收', async (
   }
 });
 
-test('交互会话并发上限拒绝且超时会自动过期回收', async () => {
+test('交互会话并发上限拒绝且超时会自动过期回收', { timeout: 10000 }, async () => {
   const { driver, state } = createMockDriver(1);
   const worker = createWorkerServer({
     internalSecret: SECRET,
@@ -295,7 +310,7 @@ test('交互会话并发上限拒绝且超时会自动过期回收', async () =>
   }
 });
 
-test('integrity 续期校验协议且驱动异常返回 502 不泄露敏感信息', async () => {
+test('integrity 续期校验协议且驱动异常返回 502 不泄露敏感信息', { timeout: 10000 }, async () => {
   const { driver, state } = createMockDriver(1);
   const worker = createWorkerServer({ internalSecret: SECRET, driver, host: '127.0.0.1', port: 0 });
   const address = await worker.listen();
@@ -343,7 +358,7 @@ test('integrity 续期校验协议且驱动异常返回 502 不泄露敏感信�
   }
 });
 
-test('novnc 路径透传 HTTP 与 WebSocket Upgrade 鉴权与转发', async () => {
+test('novnc 路径透传 HTTP 与 WebSocket Upgrade 鉴权与转发', { timeout: 10000 }, async () => {
   const upstream = await createMockNovncUpstream();
   const { driver } = createMockDriver(upstream.port);
   const worker = createWorkerServer({ internalSecret: SECRET, driver, host: '127.0.0.1', port: 0 });
@@ -417,6 +432,6 @@ test('novnc 路径透传 HTTP 与 WebSocket Upgrade 鉴权与转发', async () =
     assert.equal(echoed, 'echo:hello-ws');
   } finally {
     await worker.close();
-    await new Promise((resolve) => upstream.server.close(() => resolve()));
+    await upstream.closeAll();
   }
 });

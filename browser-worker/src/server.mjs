@@ -347,7 +347,12 @@ export function createWorkerServer({
     },
     async close() {
       manager.disposeAll();
-      await new Promise((resolve) => server.close(() => resolve()));
+      await new Promise((resolve) => {
+        server.close(() => resolve());
+        if (typeof server.closeAllConnections === 'function') {
+          server.closeAllConnections();
+        }
+      });
     },
   };
 }
