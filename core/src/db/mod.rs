@@ -6,9 +6,11 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::time::Duration;
 
-use sqlx::sqlite::{
-    SqliteConnectOptions, SqliteJournalMode, SqlitePoolOptions, SqliteRow, SqliteSynchronous,
-};
+use sqlx::sqlite::SqliteConnectOptions;
+use sqlx::sqlite::SqliteJournalMode;
+use sqlx::sqlite::SqlitePoolOptions;
+use sqlx::sqlite::SqliteRow;
+use sqlx::sqlite::SqliteSynchronous;
 use sqlx::{FromRow, Row, SqliteConnection, SqlitePool};
 use thiserror::Error;
 
@@ -444,4 +446,292 @@ impl Database {
             .await?;
         Ok(count)
     }
+
+    /// 列出全部账号（按 ID 升序，走只读连接池）。
+    pub async fn list_accounts(&self) -> Result<Vec<Account>, DbError> {
+        let accounts = sqlx::query_as::<_, Account>(
+            "SELECT id, twitch_user_id, login, display_name, enabled, proxy_url_enc, auth_token_enc, integrity_token_enc, integrity_expires_at, cookies_enc, priority_games_json, version, created_at, updated_at FROM accounts ORDER BY id ASC",
+        )
+        .fetch_all(&self.read_pool)
+        .await?;
+        Ok(accounts)
+    }
+
+    /// 创建账号并写入加密代理与优先级游戏字段（初始版本号固定为 1）。
+    pub async fn create_account_with_secrets(
+        &self,
+        new_account: NewAccount,
+        secrets: NewAccountSecrets,
+        now: i64,
+    ) -> Result<Account, DbError> {
+        self.with_write_tx(move |conn| {
+            Box::pin(async move {
+                let result = sqlx::query(
+                    "INSERT INTO accounts (twitch_user_id, login, display_name, enabled, proxy_url_enc, priority_games_json, version, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?)",
+                )
+                .bind(new_account.twitch_user_id.as_deref())
+                .bind(&new_account.login)
+                .bind(new_account.display_name.as_deref())
+                .bind(i64::from(new_account.enabled))
+                .bind(secrets.proxy_url_enc.as_deref())
+                .bind(secrets.priority_games_json.as_deref())
+                .bind(now)
+                .bind(now)
+                .execute(&mut *conn)
+                .await?;
+                let id = result.last_insert_rowid();
+                fetch_account_by_id(&mut *conn, id)
+                    .await?
+                    .ok_or(DbError::NotFound)
+            })
+        })
+        .await
+    }
+
+    /// 乐观锁更新账号全部可变字段（含加密代理与优先级游戏）。
+    pub async fn update_account_full(
+        &self,
+        id: i64,
+        update: AccountUpdateFull,
+        now: i64,
+    ) -> Result<Account, DbError> {
+        self.with_write_tx(move |conn| {
+            Box::pin(async move {
+                let result = sqlx::query(
+                    "UPDATE accounts SET twitch_user_id = ?, login = ?, display_name = ?, enabled = ?, proxy_url_enc = ?, priority_games_json = ?, version = version + 1, updated_at = ? WHERE id = ? AND version = ?",
+                )
+                .bind(update.twitch_user_id.as_deref())
+                .bind(&update.login)
+                .bind(update.display_name.as_deref())
+                .bind(i64::from(update.enabled))
+                .bind(update.proxy_url_enc.as_deref())
+                .bind(update.priority_games_json.as_deref())
+                .bind(now)
+                .bind(id)
+                .bind(update.expected_version)
+                .execute(&mut *conn)
+                .await?;
+                if result.rows_affected() == 0 {
+                    let existing =
+                        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM accounts WHERE id = ?")
+                            .bind(id)
+                            .fetch_one(&mut *conn)
+                            .await?;
+                    if existing == 0 {
+                        return Err(DbError::NotFound);
+                    }
+                    return Err(DbError::VersionConflict);
+                }
+                fetch_account_by_id(&mut *conn, id)
+                    .await?
+                    .ok_or(DbError::NotFound)
+            })
+        })
+        .await
+    }
+
+    /// 带版本号校验的账号删除：`rows_affected == 0` 时区分 `NotFound` 与 `VersionConflict`。
+    pub async fn delete_account_versioned(
+        &self,
+        id: i64,
+        expected_version: i64,
+    ) -> Result<(), DbError> {
+        self.with_write_tx(move |conn| {
+            Box::pin(async move {
+                let result = sqlx::query("DELETE FROM accounts WHERE id = ? AND version = ?")
+                    .bind(id)
+                    .bind(expected_version)
+                    .execute(&mut *conn)
+                    .await?;
+                if result.rows_affected() == 0 {
+                    let existing =
+                        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM accounts WHERE id = ?")
+                            .bind(id)
+                            .fetch_one(&mut *conn)
+                            .await?;
+                    if existing == 0 {
+                        return Err(DbError::NotFound);
+                    }
+                    return Err(DbError::VersionConflict);
+                }
+                Ok(())
+            })
+        })
+        .await
+    }
+
+    /// 写入一条管理员会话记录。
+    pub async fn create_admin_session(
+        &self,
+        session: NewAdminSession,
+        now: i64,
+    ) -> Result<AdminSessionRecord, DbError> {
+        self.with_write_tx(move |conn| {
+            Box::pin(async move {
+                sqlx::query(
+                    "INSERT INTO admin_sessions (id, token_hash, operator_label, remote_ip, user_agent, created_at, last_seen_at, expires_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)",
+                )
+                .bind(&session.id)
+                .bind(&session.token_hash)
+                .bind(session.operator_label.as_deref())
+                .bind(session.remote_ip.as_deref())
+                .bind(session.user_agent.as_deref())
+                .bind(now)
+                .bind(now)
+                .bind(session.expires_at)
+                .execute(&mut *conn)
+                .await?;
+                let record = sqlx::query_as::<_, AdminSessionRecord>(
+                    "SELECT id, token_hash, operator_label, remote_ip, user_agent, created_at, last_seen_at, expires_at, revoked_at FROM admin_sessions WHERE id = ?",
+                )
+                .bind(&session.id)
+                .fetch_one(&mut *conn)
+                .await?;
+                Ok(record)
+            })
+        })
+        .await
+    }
+
+    /// 按令牌哈希查询仍然有效的管理员会话（未撤销且未过期）。
+    pub async fn get_active_admin_session_by_hash(
+        &self,
+        token_hash: &str,
+        now: i64,
+    ) -> Result<Option<AdminSessionRecord>, DbError> {
+        let record = sqlx::query_as::<_, AdminSessionRecord>(
+            "SELECT id, token_hash, operator_label, remote_ip, user_agent, created_at, last_seen_at, expires_at, revoked_at FROM admin_sessions WHERE token_hash = ? AND revoked_at IS NULL AND expires_at > ?",
+        )
+        .bind(token_hash)
+        .bind(now)
+        .fetch_optional(&self.read_pool)
+        .await?;
+        Ok(record)
+    }
+
+    /// 刷新会话最近活跃时间。
+    pub async fn touch_admin_session(&self, id: &str, now: i64) -> Result<(), DbError> {
+        let id = id.to_string();
+        self.with_write_tx(move |conn| {
+            Box::pin(async move {
+                sqlx::query(
+                    "UPDATE admin_sessions SET last_seen_at = ? WHERE id = ? AND revoked_at IS NULL",
+                )
+                .bind(now)
+                .bind(&id)
+                .execute(&mut *conn)
+                .await?;
+                Ok(())
+            })
+        })
+        .await
+    }
+
+    /// 列出全部有效管理员会话（未撤销且未过期）。
+    pub async fn list_active_admin_sessions(
+        &self,
+        now: i64,
+    ) -> Result<Vec<AdminSessionRecord>, DbError> {
+        let records = sqlx::query_as::<_, AdminSessionRecord>(
+            "SELECT id, token_hash, operator_label, remote_ip, user_agent, created_at, last_seen_at, expires_at, revoked_at FROM admin_sessions WHERE revoked_at IS NULL AND expires_at > ? ORDER BY created_at DESC",
+        )
+        .bind(now)
+        .fetch_all(&self.read_pool)
+        .await?;
+        Ok(records)
+    }
+
+    /// 撤销单个管理员会话，会话不存在或已撤销时返回 `false`。
+    pub async fn revoke_admin_session(&self, id: &str, now: i64) -> Result<bool, DbError> {
+        let id = id.to_string();
+        self.with_write_tx(move |conn| {
+            Box::pin(async move {
+                let result = sqlx::query(
+                    "UPDATE admin_sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL",
+                )
+                .bind(now)
+                .bind(&id)
+                .execute(&mut *conn)
+                .await?;
+                Ok(result.rows_affected() > 0)
+            })
+        })
+        .await
+    }
+
+    /// 撤销全部未撤销的管理员会话，返回受影响行数。
+    pub async fn revoke_all_admin_sessions(&self, now: i64) -> Result<u64, DbError> {
+        self.with_write_tx(move |conn| {
+            Box::pin(async move {
+                let result = sqlx::query(
+                    "UPDATE admin_sessions SET revoked_at = ? WHERE revoked_at IS NULL",
+                )
+                .bind(now)
+                .execute(&mut *conn)
+                .await?;
+                Ok(result.rows_affected())
+            })
+        })
+        .await
+    }
+}
+
+/// 新建账号时的加密附加字段。
+#[derive(Debug, Clone, Default)]
+pub struct NewAccountSecrets {
+    pub proxy_url_enc: Option<String>,
+    pub priority_games_json: Option<String>,
+}
+
+/// 账号全字段乐观锁更新入参。
+#[derive(Debug, Clone)]
+pub struct AccountUpdateFull {
+    pub expected_version: i64,
+    pub twitch_user_id: Option<String>,
+    pub login: String,
+    pub display_name: Option<String>,
+    pub enabled: bool,
+    pub proxy_url_enc: Option<String>,
+    pub priority_games_json: Option<String>,
+}
+
+/// 管理员会话记录。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminSessionRecord {
+    pub id: String,
+    pub token_hash: String,
+    pub operator_label: Option<String>,
+    pub remote_ip: Option<String>,
+    pub user_agent: Option<String>,
+    pub created_at: i64,
+    pub last_seen_at: i64,
+    pub expires_at: i64,
+    pub revoked_at: Option<i64>,
+}
+
+impl<'r> FromRow<'r, SqliteRow> for AdminSessionRecord {
+    fn from_row(row: &'r SqliteRow) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            token_hash: row.try_get("token_hash")?,
+            operator_label: row.try_get("operator_label")?,
+            remote_ip: row.try_get("remote_ip")?,
+            user_agent: row.try_get("user_agent")?,
+            created_at: row.try_get("created_at")?,
+            last_seen_at: row.try_get("last_seen_at")?,
+            expires_at: row.try_get("expires_at")?,
+            revoked_at: row.try_get("revoked_at")?,
+        })
+    }
+}
+
+/// 新建管理员会话入参。
+#[derive(Debug, Clone)]
+pub struct NewAdminSession {
+    pub id: String,
+    pub token_hash: String,
+    pub operator_label: Option<String>,
+    pub remote_ip: Option<String>,
+    pub user_agent: Option<String>,
+    pub expires_at: i64,
 }
