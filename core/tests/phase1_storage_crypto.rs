@@ -71,7 +71,10 @@ fn config_base_path_and_master_key_validation() {
             "Cf-Access-Authenticated-User-Email",
         ),
         ("TWITCHDROP_INTERNAL_SECRET", internal_secret),
-        ("TWITCHDROP_BROWSER_WORKER_URL", "http://twitchdrop-browser:9090"),
+        (
+            "TWITCHDROP_BROWSER_WORKER_URL",
+            "http://twitchdrop-browser:9090",
+        ),
     ]);
     let cfg = Config::from_source(|key| env.get(key).cloned()).unwrap();
     assert_eq!(cfg.base_path, "/admin");
@@ -82,11 +85,15 @@ fn config_base_path_and_master_key_validation() {
         Some("Cf-Access-Authenticated-User-Email")
     );
     assert_eq!(
-        cfg.admin_password.as_ref().map(|value| value.expose_secret()),
+        cfg.admin_password
+            .as_ref()
+            .map(|value| value.expose_secret()),
         Some(admin_password)
     );
     assert_eq!(
-        cfg.internal_secret.as_ref().map(|value| value.expose_secret()),
+        cfg.internal_secret
+            .as_ref()
+            .map(|value| value.expose_secret()),
         Some(internal_secret)
     );
     assert_eq!(cfg.bind.to_string(), "0.0.0.0:8080");
@@ -212,7 +219,9 @@ async fn db_pragmas_and_migration_idempotency() {
 #[tokio::test]
 async fn db_optimistic_lock_conflict() {
     let dir = tempfile::tempdir().unwrap();
-    let db = Database::open(dir.path().join("optimistic.db")).await.unwrap();
+    let db = Database::open(dir.path().join("optimistic.db"))
+        .await
+        .unwrap();
 
     let created = db
         .create_account(
@@ -304,10 +313,7 @@ async fn db_optimistic_lock_conflict() {
     );
 
     db.delete_account(created.id).await.unwrap();
-    assert_eq!(
-        db.delete_account(created.id).await,
-        Err(DbError::NotFound)
-    );
+    assert_eq!(db.delete_account(created.id).await, Err(DbError::NotFound));
     assert!(db.get_account(created.id).await.unwrap().is_none());
 }
 

@@ -401,11 +401,7 @@ impl Database {
     }
 
     /// 写入一条审计日志并返回自增 ID。
-    pub async fn insert_audit_log(
-        &self,
-        entry: NewAuditLog,
-        now: i64,
-    ) -> Result<i64, DbError> {
+    pub async fn insert_audit_log(&self, entry: NewAuditLog, now: i64) -> Result<i64, DbError> {
         self.with_write_tx(move |conn| {
             Box::pin(async move {
                 let result = sqlx::query(

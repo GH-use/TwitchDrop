@@ -182,11 +182,7 @@ pub fn decode_master_key(raw: &str) -> Result<Zeroizing<[u8; MASTER_KEY_LEN]>, C
     Ok(Zeroizing::new(key))
 }
 
-fn parse_bool(
-    name: &'static str,
-    raw: Option<String>,
-    default: bool,
-) -> Result<bool, ConfigError> {
+fn parse_bool(name: &'static str, raw: Option<String>, default: bool) -> Result<bool, ConfigError> {
     match raw {
         None => Ok(default),
         Some(value) => match value.trim().to_ascii_lowercase().as_str() {
