@@ -142,6 +142,45 @@ jobs:
             timeout --kill-after=10s 90s node --test --test-timeout=15000 "${tests[@]}"
           fi
 
+      - name: 校验容器编排与部署清单（硬阻断）
+        timeout-minutes: 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          missing=0
+          for f in deploy/Dockerfile.core browser-worker/Dockerfile deploy/docker-compose.yml deploy/.env.example deploy/cloudflare-tunnel.example.yml README.md; do
+            if [ ! -f "$f" ]; then
+              echo "::error::缺少部署清单文件：$f"
+              missing=1
+            fi
+          done
+          if [ "$missing" -ne 0 ]; then
+            exit 1
+          fi
+          if grep -Eq '^version:' deploy/docker-compose.yml; then
+            echo "::error::docker-compose.yml 不得使用已弃用的顶层 version 字段"
+            exit 1
+          fi
+          if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>&1; then
+            echo "::error::当前环境缺少 docker compose，无法校验容器编排"
+            exit 1
+          fi
+          docker compose -f deploy/docker-compose.yml --env-file deploy/.env.example config --quiet
+          browser_block=$(awk '
+            /^  twitchdrop-browser:/ { in_block=1; next }
+            in_block && /^  [a-zA-Z0-9_-]+:/ { in_block=0 }
+            in_block { print }
+          ' deploy/docker-compose.yml)
+          if printf '%s\n' "$browser_block" | grep -Eq '^[[:space:]]+ports:'; then
+            echo "::error::twitchdrop-browser 不得暴露宿主机 ports"
+            exit 1
+          fi
+          if grep -Eq '([A-Za-z]:[\\/]Users[\\/]|/Users/[A-Za-z0-9._-]+/|/home/[A-Za-z0-9._-]+/)' deploy/Dockerfile.core browser-worker/Dockerfile; then
+            echo "::error::Dockerfile 不得写死本机用户绝对路径"
+            exit 1
+          fi
+          echo "容器编排与部署清单校验通过。"
+
       - name: 准备 Rust 工具链
         if: steps.probe.outputs.has_rust == 'true'
         timeout-minutes: 2
@@ -178,11 +217,25 @@ jobs:
       - name: 代码格式检查（非阻断）
         if: steps.probe.outputs.has_rust == 'true'
         timeout-minutes: 2
-        continue-on-error: true
-        run: cargo fmt --check --all
+        shell: bash
+        run: |
+          set +e
+          cargo fmt --check --all
+          status=$?
+          if [ "$status" -ne 0 ]; then
+            echo "::notice title=代码格式检查::cargo fmt --check 未通过（非阻断，请本地运行 cargo fmt）"
+          fi
+          exit 0
 
       - name: Clippy 静态检查（非阻断）
         if: steps.probe.outputs.has_rust == 'true'
         timeout-minutes: 2
-        continue-on-error: true
-        run: cargo clippy --workspace --all-targets
+        shell: bash
+        run: |
+          set +e
+          cargo clippy --workspace --all-targets
+          status=$?
+          if [ "$status" -ne 0 ]; then
+            echo "::notice title=Clippy 静态检查::cargo clippy 发现告警（非阻断，请本地运行 cargo clippy 查看）"
+          fi
+          exit 0

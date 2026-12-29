@@ -1,0 +1,60 @@
+services:
+  twitchdrop-core:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.core
+    image: twitchdrop-core:latest
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      TWITCHDROP_BIND: 0.0.0.0:8080
+      TWITCHDROP_DATA_DIR: /data
+      TWITCHDROP_BASE_PATH: ${TWITCHDROP_BASE_PATH:-}
+      TWITCHDROP_MASTER_KEY: ${TWITCHDROP_MASTER_KEY}
+      TWITCHDROP_ADMIN_PASSWORD: ${TWITCHDROP_ADMIN_PASSWORD:-}
+      TWITCHDROP_RESET_ADMIN_PASSWORD: ${TWITCHDROP_RESET_ADMIN_PASSWORD:-false}
+      TWITCHDROP_TRUST_PROXY_HEADERS: ${TWITCHDROP_TRUST_PROXY_HEADERS:-false}
+      TWITCHDROP_CF_ACCESS_HEADER: ${TWITCHDROP_CF_ACCESS_HEADER:-}
+      TWITCHDROP_BROWSER_WORKER_URL: http://twitchdrop-browser:9090
+      TWITCHDROP_INTERNAL_SECRET: ${TWITCHDROP_INTERNAL_SECRET}
+    ports:
+      - "${TWITCHDROP_HOST_PORT:-8080}:8080"
+    volumes:
+      - twitchdrop_data:/data
+    depends_on:
+      twitchdrop-browser:
+        condition: service_healthy
+    restart: unless-stopped
+    networks:
+      - twitchdrop_internal
+
+  twitchdrop-browser:
+    build:
+      context: ../browser-worker
+      dockerfile: Dockerfile
+    image: twitchdrop-browser:latest
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      TWITCHDROP_WORKER_BIND: 0.0.0.0:9090
+      TWITCHDROP_INTERNAL_SECRET: ${TWITCHDROP_INTERNAL_SECRET}
+    init: true
+    shm_size: "1gb"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9090/internal/health"]
+      interval: 15s
+      timeout: 3s
+      start_period: 10s
+      retries: 3
+    networks:
+      - twitchdrop_internal
+
+volumes:
+  twitchdrop_data:
+
+networks:
+  twitchdrop_internal:
+    driver: bridge

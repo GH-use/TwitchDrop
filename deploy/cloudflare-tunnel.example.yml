@@ -1,0 +1,19 @@
+# Cloudflare Tunnel 单端口源站示例（将占位域名与隧道凭据替换为实际值）。
+# 说明：
+# - core 仅监听容器内 8080 端口，cloudflared 与 twitchdrop-core 需在同一 Docker 网络中。
+# - Cloudflare Tunnel 原生透传 HTTP/WebSocket/SSE，无需额外端口映射。
+# - 若启用 TWITCHDROP_BASE_PATH（如 /ops），管理后台与接口统一挂载于 https://<hostname>/ops/...。
+# - 启用 Cloudflare Access 后，可设置 TWITCHDROP_CF_ACCESS_HEADER=Cf-Access-Authenticated-User-Email
+#   并开启 TWITCHDROP_TRUST_PROXY_HEADERS=true，以识别协作操作者身份头。
+
+tunnel: REPLACE_WITH_TUNNEL_ID
+credentials-file: /etc/cloudflared/REPLACE_WITH_TUNNEL_CREDENTIALS.json
+
+ingress:
+  - hostname: drop.example.com
+    service: http://twitchdrop-core:8080
+    originRequest:
+      connectTimeout: 30s
+      keepAliveTimeout: 90s
+      tcpKeepAlive: 30s
+  - service: http_status:404
