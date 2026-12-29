@@ -21,6 +21,9 @@ use crate::config::Config;
 use crate::crypto::{constant_time_eq, hash_token, CryptoBox};
 use crate::db::{Database, DbError};
 
+/// 管理员会话活跃时间的写库节流间隔（秒）。
+pub const ADMIN_SESSION_TOUCH_INTERVAL_SECS: i64 = 60;
+
 /// 路由共享状态。
 #[derive(Clone)]
 pub struct AppState {
@@ -130,7 +133,9 @@ impl FromRequestParts<AppState> for AdminSession {
         if !constant_time_eq(record.token_hash.as_bytes(), expected_hash.as_bytes()) {
             return Err(ApiError::Unauthorized("未登录或会话已失效".to_string()));
         }
-        state.db.touch_admin_session(&record.id, now).await?;
+        if now - record.last_seen_at >= ADMIN_SESSION_TOUCH_INTERVAL_SECS {
+            state.db.touch_admin_session(&record.id, now).await?;
+        }
         Ok(AdminSession {
             id: record.id,
             operator_label: record.operator_label.unwrap_or_else(|| "admin".to_string()),

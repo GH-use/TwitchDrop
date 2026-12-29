@@ -1,0 +1,18 @@
+{
+  "name": "twitchdrop-browser-worker",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "TwitchDrop 按需浏览器侧车：交互登录与静默 Integrity 续期",
+  "license": "AGPL-3.0-only",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "start": "node src/server.mjs",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "playwright-core": "1.55.0"
+  }
+}
