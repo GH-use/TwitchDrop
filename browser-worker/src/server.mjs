@@ -323,12 +323,17 @@ export function createWorkerServer({
   }
   const manager = new SessionManager({ driver: driver || createPlaywrightDriver(), maxSessions });
   const context = { internalSecret, manager };
+  const sockets = new Set();
   const server = createServer((req, res) => {
     handleRequest(req, res, context).catch(() => {
       if (!res.headersSent) {
         sendJson(res, 500, { error: 'internal_error' });
       }
     });
+  });
+  server.on('connection', (socket) => {
+    sockets.add(socket);
+    socket.on('close', () => sockets.delete(socket));
   });
   server.on('upgrade', (req, socket, head) => {
     handleUpgrade(req, socket, head, context);
@@ -351,6 +356,9 @@ export function createWorkerServer({
         server.close(() => resolve());
         if (typeof server.closeAllConnections === 'function') {
           server.closeAllConnections();
+        }
+        for (const socket of sockets) {
+          socket.destroy();
         }
       });
     },
