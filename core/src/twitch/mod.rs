@@ -475,34 +475,38 @@ fn parse_allow_channels(item: &Value) -> Vec<String> {
 
 fn extract_spade_url(html: &str) -> Option<String> {
     let mut remaining = html;
-    loop {
-        let index = remaining.find("spade_url")?;
+    while let Some(index) = remaining.find("spade_url") {
         let after_key = &remaining[index + "spade_url".len()..];
-        let trimmed = after_key.trim_start();
-        let after_separator = match trimmed.strip_prefix(':').or_else(|| trimmed.strip_prefix('=')) {
-            Some(value) => value.trim_start(),
-            None => {
-                remaining = after_key;
-                continue;
-            }
-        };
-        let quote = after_separator.chars().next()?;
-        if quote != '"' && quote != '\'' {
-            remaining = &after_separator[quote.len_utf8()..];
-            continue;
+        let mut cursor = after_key.trim_start();
+        if let Some(rest) = cursor
+            .strip_prefix('"')
+            .or_else(|| cursor.strip_prefix('\''))
+        {
+            cursor = rest.trim_start();
         }
-        let rest = &after_separator[quote.len_utf8()..];
-        if let Some(end) = rest.find(quote) {
-            let value = &rest[..end];
-            if value.starts_with("http://")
-                || value.starts_with("https://")
-                || value.starts_with("\\/")
-            {
-                return Some(value.to_string());
+        if let Some(rest) = cursor
+            .strip_prefix(':')
+            .or_else(|| cursor.strip_prefix('='))
+        {
+            let value_part = rest.trim_start();
+            if let Some(quote) = value_part.chars().next() {
+                if quote == '"' || quote == '\'' {
+                    let rest_value = &value_part[quote.len_utf8()..];
+                    if let Some(end) = rest_value.find(quote) {
+                        let value = &rest_value[..end];
+                        if value.starts_with("http://")
+                            || value.starts_with("https://")
+                            || value.starts_with("\\/")
+                        {
+                            return Some(value.to_string());
+                        }
+                    }
+                }
             }
         }
-        remaining = &after_separator[quote.len_utf8()..];
+        remaining = &remaining[index + "spade_url".len()..];
     }
+    None
 }
 
 fn validate_spade_url(raw: &str) -> Result<String, TwitchError> {
