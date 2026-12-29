@@ -1,0 +1,33 @@
+[package]
+name = "twitchdrop-core"
+version = "0.1.0-dev"
+edition = "2021"
+license = "AGPL-3.0-only"
+description = "TwitchDrop 主服务：单端口管理后台、加密 SQLite 与多账号掉宝调度核心"
+
+[lib]
+name = "twitchdrop_core"
+path = "src/lib.rs"
+
+[[bin]]
+name = "twitchdrop-core"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time", "signal", "net"] }
+sqlx = { version = "0.8", default-features = false, features = ["runtime-tokio", "sqlite", "migrate"] }
+aes-gcm = "0.10"
+argon2 = "0.5"
+blake3 = "1"
+zeroize = { version = "1", features = ["derive"] }
+secrecy = "0.10"
+subtle = "2"
+base64 = "0.22"
+hex = "0.4"
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+
+[dev-dependencies]
+tempfile = "3"

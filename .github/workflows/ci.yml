@@ -18,7 +18,7 @@ jobs:
       CARGO_TERM_COLOR: always
     steps:
       - name: 检出代码
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: 探测项目结构
         id: probe
@@ -68,8 +68,22 @@ jobs:
           fi
 
           if [ -d core/src ]; then
-            if grep -RnE 'unsafe' core/src; then mark_fail "core/src 中存在 unsafe 相关代码"; fi
-            if grep -RnE 'sqlx::query!' core/src; then mark_fail "core/src 中使用了 sqlx::query! 编译期宏"; fi
+            for entry in core/src/lib.rs core/src/main.rs; do
+              if [ ! -f "$entry" ]; then
+                mark_fail "缺少必需的入口文件：$entry"
+              elif ! grep -q '#!\[forbid(unsafe_code)\]' "$entry"; then
+                mark_fail "$entry 顶部必须声明 #![forbid(unsafe_code)]"
+              fi
+            done
+            if grep -RnE 'allow\([[:space:]]*unsafe_code[[:space:]]*\)' core/src; then
+              mark_fail "core/src 中禁止出现 allow(unsafe_code)"
+            fi
+            if grep -RnE 'unsafe[[:space:]]*\{|\bunsafe[[:space:]]+(fn|impl|trait|extern|mod)\b' core/src; then
+              mark_fail "core/src 中存在真实 unsafe 语法"
+            fi
+            if grep -RnE 'sqlx::query!' core/src; then
+              mark_fail "core/src 中使用了 sqlx::query! 编译期宏"
+            fi
           fi
 
           if [ "$fail" -ne 0 ]; then
@@ -90,7 +104,7 @@ jobs:
 
       - name: 缓存 Cargo 构建产物
         if: steps.probe.outputs.has_rust == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -124,9 +138,10 @@ jobs:
 
       - name: 准备 Node 运行时
         if: steps.probe.outputs.has_browser_worker == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '22'
+          package-manager-cache: false
 
       - name: Worker 语法检查与行为测试（硬阻断）
         if: steps.probe.outputs.has_browser_worker == 'true'
