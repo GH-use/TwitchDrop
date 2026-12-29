@@ -24,10 +24,15 @@ jobs:
     steps:
       - name: 检出代码
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
 
       - name: 探测项目结构
         id: probe
         shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          EVENT_BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
           shopt -s nullglob
@@ -38,12 +43,28 @@ jobs:
           web_js=(core/assets/*.js)
           if [ ${#web_js[@]} -gt 0 ]; then has_web_assets=true; fi
           if [ -f browser-worker/package.json ]; then has_browser_worker=true; fi
+          run_rust=false
+          run_node=false
+          fallback=false
+          if [ "${EVENT_NAME:-}" = "workflow_dispatch" ]; then fallback=true; fi
+          if [ -z "${EVENT_BEFORE:-}" ] || [ "${EVENT_BEFORE}" = "0000000000000000000000000000000000000000" ]; then fallback=true; fi
+          if [ "$fallback" = false ] && ! git cat-file -e "${EVENT_BEFORE}^{commit}" 2>/dev/null; then fallback=true; fi
+          if [ "$fallback" = true ]; then
+            if [ "$has_rust" = "true" ]; then run_rust=true; fi
+            if [ "$has_browser_worker" = "true" ] || [ "$has_web_assets" = "true" ]; then run_node=true; fi
+          else
+            changed="$(git diff --name-only "$EVENT_BEFORE" "$GITHUB_SHA" || true)"
+            if printf '%s\n' "$changed" | grep -Eq '^(Cargo\.(toml|lock)|core/src/|core/migrations/|core/tests/|core/Cargo\.toml|core/assets/)'; then run_rust=true; fi
+            if printf '%s\n' "$changed" | grep -Eq '^(browser-worker/|core/assets/)'; then run_node=true; fi
+          fi
           {
             echo "has_rust=$has_rust"
             echo "has_web_assets=$has_web_assets"
             echo "has_browser_worker=$has_browser_worker"
+            echo "run_rust=$run_rust"
+            echo "run_node=$run_node"
           } >> "$GITHUB_OUTPUT"
-          echo "探测结果：rust=$has_rust web_assets=$has_web_assets browser_worker=$has_browser_worker"
+          echo "探测结果：rust=$has_rust web_assets=$has_web_assets browser_worker=$has_browser_worker run_rust=$run_rust run_node=$run_node"
 
       - name: 隐私与红线静态检查（硬门禁）
         timeout-minutes: 1
@@ -105,7 +126,7 @@ jobs:
           fi
 
       - name: 准备 Node 运行时
-        if: steps.probe.outputs.has_browser_worker == 'true' || steps.probe.outputs.has_web_assets == 'true'
+        if: steps.probe.outputs.run_node == 'true'
         timeout-minutes: 2
         uses: actions/setup-node@v7
         with:
@@ -113,7 +134,7 @@ jobs:
           package-manager-cache: false
 
       - name: Node 语法检查与 Worker 行为测试（硬阻断）
-        if: steps.probe.outputs.has_browser_worker == 'true' || steps.probe.outputs.has_web_assets == 'true'
+        if: steps.probe.outputs.run_node == 'true'
         timeout-minutes: 2
         shell: bash
         run: |
@@ -179,17 +200,25 @@ jobs:
             echo "::error::Dockerfile 不得写死本机用户绝对路径"
             exit 1
           fi
+          if [ ! -f .github/workflows/release-docker.yml ]; then
+            echo "::error::缺少云端发版工作流：.github/workflows/release-docker.yml"
+            exit 1
+          fi
+          if grep -En '@v[1-4]([^0-9]|$)|docker/(build-push-action|login-action|setup-buildx-action|metadata-action)' .github/workflows/release-docker.yml; then
+            echo "::error::release-docker.yml 不得引用已弃用的 Node 20 Action 或 Docker 官方 Action"
+            exit 1
+          fi
           echo "容器编排与部署清单校验通过。"
 
       - name: 准备 Rust 工具链
-        if: steps.probe.outputs.has_rust == 'true'
+        if: steps.probe.outputs.run_rust == 'true'
         timeout-minutes: 2
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
 
       - name: 缓存 Cargo 构建产物
-        if: steps.probe.outputs.has_rust == 'true'
+        if: steps.probe.outputs.run_rust == 'true'
         timeout-minutes: 2
         uses: actions/cache@v6
         with:
@@ -202,20 +231,12 @@ jobs:
             cargo-linux-amd64-v1-
 
       - name: 运行 Rust 测试（硬阻断）
-        if: steps.probe.outputs.has_rust == 'true'
+        if: steps.probe.outputs.run_rust == 'true'
         timeout-minutes: 4
         run: cargo test --workspace
 
-      - name: 构建 Rust Release 产物（硬阻断）
-        if: steps.probe.outputs.has_rust == 'true'
-        timeout-minutes: 6
-        env:
-          CARGO_PROFILE_RELEASE_LTO: "false"
-          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
-        run: cargo build --release --workspace
-
       - name: 代码格式检查（非阻断）
-        if: steps.probe.outputs.has_rust == 'true'
+        if: steps.probe.outputs.run_rust == 'true'
         timeout-minutes: 2
         shell: bash
         run: |
@@ -228,7 +249,7 @@ jobs:
           exit 0
 
       - name: Clippy 静态检查（非阻断）
-        if: steps.probe.outputs.has_rust == 'true'
+        if: steps.probe.outputs.run_rust == 'true'
         timeout-minutes: 2
         shell: bash
         run: |

@@ -3,7 +3,7 @@ services:
     build:
       context: ..
       dockerfile: deploy/Dockerfile.core
-    image: twitchdrop-core:latest
+    image: ghcr.io/gh-use/twitchdrop-core:${TWITCHDROP_IMAGE_TAG:-latest}
     env_file:
       - path: .env
         required: false
@@ -33,7 +33,7 @@ services:
     build:
       context: ../browser-worker
       dockerfile: Dockerfile
-    image: twitchdrop-browser:latest
+    image: ghcr.io/gh-use/twitchdrop-browser:${TWITCHDROP_IMAGE_TAG:-latest}
     env_file:
       - path: .env
         required: false

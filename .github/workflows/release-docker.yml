@@ -1,0 +1,166 @@
+name: Release Docker
+
+on:
+  push:
+    tags:
+      - 'v*.*.*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '镜像标签（默认 dev-latest）'
+        required: false
+        default: 'dev-latest'
+      create_release:
+        description: '是否同时创建 GitHub Release（dev-* 标签不会创建）'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  packages: write
+
+concurrency:
+  group: release-docker-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  build-and-push:
+    name: linux/amd64 镜像构建与发布
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+
+      - name: 计算镜像与标签元数据
+        id: meta
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_CREATE_RELEASE: ${{ inputs.create_release }}
+        run: |
+          set -euo pipefail
+          OWNER=$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
+          CORE_IMAGE="ghcr.io/${OWNER}/twitchdrop-core"
+          BROWSER_IMAGE="ghcr.io/${OWNER}/twitchdrop-browser"
+          IS_TAG_PUSH=false
+          CREATE_RELEASE=false
+          if [ "${GITHUB_REF_TYPE:-}" = "tag" ]; then
+            IS_TAG_PUSH=true
+            TAG="${GITHUB_REF_NAME}"
+            if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::发版标签必须符合 vX.Y.Z 格式"
+              exit 1
+            fi
+            CREATE_RELEASE=true
+          else
+            TAG="${INPUT_TAG:-dev-latest}"
+            if [[ ! "$TAG" =~ ^[A-Za-z0-9._-]+$ ]]; then
+              echo "::error::手动触发标签仅允许字母、数字、点、下划线与连字符"
+              exit 1
+            fi
+            if [ "${INPUT_CREATE_RELEASE:-false}" = "true" ] && [[ ! "$TAG" == dev-* ]]; then
+              CREATE_RELEASE=true
+            fi
+          fi
+          WITHOUT_V="${TAG#v}"
+          MAJOR="${WITHOUT_V%%.*}"
+          REST="${WITHOUT_V#*.}"
+          MINOR="${REST%%.*}"
+          MAJOR_MINOR="v${MAJOR}.${MINOR}"
+          {
+            echo "core_image=$CORE_IMAGE"
+            echo "browser_image=$BROWSER_IMAGE"
+            echo "tag=$TAG"
+            echo "major_minor=$MAJOR_MINOR"
+            echo "is_tag_push=$IS_TAG_PUSH"
+            echo "create_release=$CREATE_RELEASE"
+          } >> "$GITHUB_OUTPUT"
+          echo "镜像：$CORE_IMAGE:$TAG / $BROWSER_IMAGE:$TAG | 正式标签=$IS_TAG_PUSH | 创建 Release=$CREATE_RELEASE"
+
+      - name: 登录 GHCR
+        shell: bash
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+
+      - name: 初始化 Buildx 容器驱动
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker buildx create --name td-builder --driver docker-container --use
+          docker buildx inspect --bootstrap
+
+      - name: 构建并推送 twitchdrop-core 镜像
+        shell: bash
+        env:
+          IMAGE: ${{ steps.meta.outputs.core_image }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          MAJOR_MINOR: ${{ steps.meta.outputs.major_minor }}
+          IS_TAG_PUSH: ${{ steps.meta.outputs.is_tag_push }}
+        run: |
+          set -euo pipefail
+          TAGS=()
+          if [ "$IS_TAG_PUSH" = "true" ]; then
+            TAGS+=("${IMAGE}:${TAG}" "${IMAGE}:${MAJOR_MINOR}" "${IMAGE}:latest")
+          else
+            TAGS+=("${IMAGE}:${TAG}")
+          fi
+          TAG_ARGS=()
+          for t in "${TAGS[@]}"; do TAG_ARGS+=(--tag "$t"); done
+          docker buildx build \
+            --platform linux/amd64 \
+            --file deploy/Dockerfile.core \
+            --push \
+            "${TAG_ARGS[@]}" \
+            --cache-from "type=registry,ref=${IMAGE}:buildcache" \
+            --cache-to "type=registry,ref=${IMAGE}:buildcache,mode=max" \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.licenses=AGPL-3.0-only" \
+            .
+
+      - name: 构建并推送 twitchdrop-browser 镜像
+        shell: bash
+        env:
+          IMAGE: ${{ steps.meta.outputs.browser_image }}
+          TAG: ${{ steps.meta.outputs.tag }}
+          MAJOR_MINOR: ${{ steps.meta.outputs.major_minor }}
+          IS_TAG_PUSH: ${{ steps.meta.outputs.is_tag_push }}
+        run: |
+          set -euo pipefail
+          TAGS=()
+          if [ "$IS_TAG_PUSH" = "true" ]; then
+            TAGS+=("${IMAGE}:${TAG}" "${IMAGE}:${MAJOR_MINOR}" "${IMAGE}:latest")
+          else
+            TAGS+=("${IMAGE}:${TAG}")
+          fi
+          TAG_ARGS=()
+          for t in "${TAGS[@]}"; do TAG_ARGS+=(--tag "$t"); done
+          docker buildx build \
+            --platform linux/amd64 \
+            --file browser-worker/Dockerfile \
+            --push \
+            "${TAG_ARGS[@]}" \
+            --cache-from "type=registry,ref=${IMAGE}:buildcache" \
+            --cache-to "type=registry,ref=${IMAGE}:buildcache,mode=max" \
+            --label "org.opencontainers.image.source=https://github.com/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.licenses=AGPL-3.0-only" \
+            browser-worker
+
+      - name: 创建 GitHub Release
+        if: steps.meta.outputs.create_release == 'true'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release create "$RELEASE_TAG" \
+            deploy/docker-compose.yml \
+            deploy/.env.example \
+            deploy/cloudflare-tunnel.example.yml \
+            --title "TwitchDrop ${RELEASE_TAG}" \
+            --generate-notes

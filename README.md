@@ -22,6 +22,20 @@ git clone <仓库地址> TwitchDrop
 cd TwitchDrop
 cp deploy/.env.example deploy/.env
 # 编辑 deploy/.env，至少替换主密钥、管理员口令与内部共享密钥
+```
+
+### 方式一：直接拉取 GHCR 预构建镜像（推荐，零编译）
+
+```bash
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env pull
+docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d
+```
+
+预构建镜像位于 `ghcr.io/gh-use/twitchdrop-core` 与 `ghcr.io/gh-use/twitchdrop-browser`，默认标签由 `TWITCHDROP_IMAGE_TAG=latest` 控制；如需测试预发布镜像，可在 `deploy/.env` 中改为 `TWITCHDROP_IMAGE_TAG=dev-latest`。
+
+### 方式二：本地源码构建
+
+```bash
 docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
 ```
 
@@ -32,11 +46,18 @@ docker compose -f deploy/docker-compose.yml --env-file deploy/.env up -d --build
 
 `twitchdrop-browser` 不暴露任何宿主机端口，仅通过 Compose 私有内网与 `twitchdrop-core` 通信。
 
+## 云端镜像构建与正式发版
+
+- **手动打包测试镜像**：在 GitHub Actions 中手动触发 `Release Docker` 工作流，使用默认标签 `dev-latest`（不会覆盖 `latest`）。
+- **正式语义化发版**：推送形如 `v0.1.0` 的标签（`git tag v0.1.0 && git push origin v0.1.0`），工作流会自动构建并推送 `v0.1.0`、`v0.1` 与 `latest` 三个标签，并创建附带部署清单附件的 GitHub Release。
+- **首次发版提示**：首次推送镜像后，请在 GitHub Packages 中确认 `twitchdrop-core` 与 `twitchdrop-browser` 两个包的可见性为 Public，以便服务器无需登录即可拉取。
+
 ## 环境变量
 
 | 变量 | 必填 | 默认值 | 说明 |
 | :--- | :--- | :--- | :--- |
 | `TWITCHDROP_HOST_PORT` | 否 | `8080` | Compose 映射到宿主机的端口 |
+| `TWITCHDROP_IMAGE_TAG` | 否 | `latest` | Compose 拉取的 GHCR 镜像标签，测试可改为 `dev-latest` |
 | `TWITCHDROP_BIND` | 否 | `0.0.0.0:8080` | 主服务容器内监听地址 |
 | `TWITCHDROP_BASE_PATH` | 否 | 空 | 统一路径前缀（如 `/ops`），空表示根路径挂载 |
 | `TWITCHDROP_DATA_DIR` | 否 | `/data` | 数据目录，SQLite 文件位于 `$DATA_DIR/twitchdrop.db` |
