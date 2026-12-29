@@ -49,6 +49,9 @@ function httpRequest(address, method, path, headers = {}, body = null) {
       },
     );
     req.on('error', reject);
+    req.setTimeout(5000, () => {
+      req.destroy(new Error(`HTTP 请求超时：${method} ${path}`));
+    });
     if (payload) {
       req.write(payload);
     }
@@ -363,6 +366,7 @@ test('novnc 路径透传 HTTP 与 WebSocket Upgrade 鉴权与转发', { timeout:
   const { driver } = createMockDriver(upstream.port);
   const worker = createWorkerServer({ internalSecret: SECRET, driver, host: '127.0.0.1', port: 0 });
   const address = await worker.listen();
+  console.error('[test-novnc] 服务已启动');
   try {
     const created = await httpRequest(
       address,
@@ -371,6 +375,7 @@ test('novnc 路径透传 HTTP 与 WebSocket Upgrade 鉴权与转发', { timeout:
       authHeaders(),
       { account_id: 'acc-1', proxy_url: 'http://proxy.example.test:8080', timeout_secs: 60 },
     );
+    console.error('[test-novnc] 会话创建完成');
     assert.equal(created.status, 201);
     const sessionId = created.json.session_id;
 
@@ -380,10 +385,12 @@ test('novnc 路径透传 HTTP 与 WebSocket Upgrade 鉴权与转发', { timeout:
       `/novnc/${sessionId}/vnc.html?autoconnect=true`,
       authHeaders(),
     );
+    console.error('[test-novnc] HTTP 透传完成', httpOk.status);
     assert.equal(httpOk.status, 200);
     assert.equal(httpOk.text, 'novnc-http-ok');
 
     const unauthorized = await httpRequest(address, 'GET', `/novnc/${sessionId}/vnc.html`);
+    console.error('[test-novnc] 未鉴权请求完成', unauthorized.status);
     assert.equal(unauthorized.status, 401);
 
     const echoed = await new Promise((resolve, reject) => {
@@ -408,30 +415,38 @@ test('novnc 路径透传 HTTP 与 WebSocket Upgrade 鉴权与转发', { timeout:
         if (timer) {
           clearTimeout(timer);
         }
+        socket.destroy();
         if (error) {
           reject(error);
         } else {
           resolve(value);
         }
       };
-      timer = setTimeout(() => finish(new Error('websocket 透传超时')), 3000);
+      timer = setTimeout(
+        () => finish(new Error(`websocket 透传超时，已收到：${buffer.slice(0, 200)}`)),
+        3000,
+      );
       socket.on('data', (chunk) => {
         buffer += chunk.toString('utf8');
+        console.error('[test-novnc] 收到数据', JSON.stringify(buffer.slice(0, 120)));
         if (!upgraded && buffer.includes('101 Switching Protocols')) {
           upgraded = true;
           socket.write('hello-ws');
           return;
         }
         if (upgraded && buffer.includes('echo:hello-ws')) {
-          socket.destroy();
           finish(null, 'echo:hello-ws');
         }
       });
       socket.on('error', (error) => finish(error));
     });
+    console.error('[test-novnc] WebSocket 透传完成');
     assert.equal(echoed, 'echo:hello-ws');
   } finally {
+    console.error('[test-novnc] 开始清理');
     await worker.close();
+    console.error('[test-novnc] worker 已关闭');
     await upstream.closeAll();
+    console.error('[test-novnc] 清理完成');
   }
 });
