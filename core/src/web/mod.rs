@@ -77,8 +77,7 @@ impl IntoResponse for ApiError {
                 None,
             ),
         };
-        let mut response =
-            (status, Json(serde_json::json!({ "error": message }))).into_response();
+        let mut response = (status, Json(serde_json::json!({ "error": message }))).into_response();
         if let Some(secs) = retry_after {
             if let Ok(value) = HeaderValue::from_str(&secs.to_string()) {
                 response.headers_mut().insert(header::RETRY_AFTER, value);

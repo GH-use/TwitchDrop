@@ -117,12 +117,8 @@ pub async fn login(
         .await?;
 
     let secure = state.trust_proxy_headers && auth::is_https_request(&headers);
-    let cookie = auth::build_session_cookie(
-        &state.base_path,
-        &token,
-        state.session_ttl_secs,
-        secure,
-    );
+    let cookie =
+        auth::build_session_cookie(&state.base_path, &token, state.session_ttl_secs, secure);
     let mut response = Json(LoginResponse {
         session_id: session.id,
         operator_label,

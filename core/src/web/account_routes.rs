@@ -109,9 +109,7 @@ fn validate_login(raw: &str) -> Result<String, ApiError> {
         ));
     }
     if trimmed.chars().any(|c| c.is_control()) {
-        return Err(ApiError::BadRequest(
-            "login 不得包含控制字符".to_string(),
-        ));
+        return Err(ApiError::BadRequest("login 不得包含控制字符".to_string()));
     }
     Ok(trimmed.to_string())
 }
@@ -127,9 +125,7 @@ fn validate_proxy_url(raw: &str) -> Result<String, ApiError> {
         ));
     }
     if parsed.host_str().is_none() {
-        return Err(ApiError::BadRequest(
-            "proxy_url 缺少主机地址".to_string(),
-        ));
+        return Err(ApiError::BadRequest("proxy_url 缺少主机地址".to_string()));
     }
     Ok(trimmed.to_string())
 }

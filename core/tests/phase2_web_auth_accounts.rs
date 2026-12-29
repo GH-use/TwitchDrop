@@ -111,12 +111,12 @@ async fn http_request(
     if let Some(body) = body {
         raw.push_str(body);
     }
-    stream.write_all(raw.as_bytes()).await.expect("写入请求失败");
-    let mut buffer = Vec::new();
     stream
-        .read_to_end(&mut buffer)
+        .write_all(raw.as_bytes())
         .await
-        .expect("读取响应失败");
+        .expect("写入请求失败");
+    let mut buffer = Vec::new();
+    stream.read_to_end(&mut buffer).await.expect("读取响应失败");
     let text = String::from_utf8_lossy(&buffer).into_owned();
     let (head, body_part) = text.split_once("\r\n\r\n").unwrap_or((text.as_str(), ""));
     let mut lines = head.lines();
@@ -150,25 +150,14 @@ async fn login(
         payload["operator_label"] = Value::String(label.to_string());
     }
     let body = payload.to_string();
-    http_request(
-        addr,
-        "POST",
-        "/api/v1/auth/login",
-        headers,
-        Some(&body),
-    )
-    .await
+    http_request(addr, "POST", "/api/v1/auth/login", headers, Some(&body)).await
 }
 
 fn session_cookie(response: &HttpResponse) -> String {
     let raw = response
         .header("set-cookie")
         .expect("响应必须携带 Set-Cookie");
-    raw.split(';')
-        .next()
-        .unwrap_or(raw)
-        .trim()
-        .to_string()
+    raw.split(';').next().unwrap_or(raw).trim().to_string()
 }
 
 async fn login_cookie(addr: SocketAddr, password: &str, label: Option<&str>) -> String {
@@ -183,8 +172,7 @@ async fn login_cookie(addr: SocketAddr, password: &str, label: Option<&str>) -> 
 
 #[tokio::test]
 async fn base_path_routing_and_healthz() {
-    let (_root_dir, _db, _config, addr) =
-        start_ready_server(&[], Some("Pass-Admin-001")).await;
+    let (_root_dir, _db, _config, addr) = start_ready_server(&[], Some("Pass-Admin-001")).await;
     let health = http_request(addr, "GET", "/healthz", &[], None).await;
     assert_eq!(health.status, 200);
     assert_eq!(health.json()["status"], "ok");
@@ -219,12 +207,7 @@ async fn admin_password_bootstrap_and_reset() {
         .await
         .expect("首次引导应成功");
     assert_eq!(outcome, BootstrapOutcome::Initialized);
-    let hash_after_init = db
-        .get_admin_config()
-        .await
-        .unwrap()
-        .unwrap()
-        .password_hash;
+    let hash_after_init = db.get_admin_config().await.unwrap().unwrap().password_hash;
 
     let ignored_config = build_config(&[], Some("Ignored-Password-456"));
     let outcome = bootstrap_admin_password(&db, &ignored_config)
@@ -260,12 +243,7 @@ async fn admin_password_bootstrap_and_reset() {
         .await
         .expect("重置口令应成功");
     assert_eq!(outcome, BootstrapOutcome::Reset);
-    let new_hash = db
-        .get_admin_config()
-        .await
-        .unwrap()
-        .unwrap()
-        .password_hash;
+    let new_hash = db.get_admin_config().await.unwrap().unwrap().password_hash;
     assert_ne!(new_hash, hash_after_init);
 
     let addr_after_reset = spawn_app(db.clone(), &reset_config).await;
