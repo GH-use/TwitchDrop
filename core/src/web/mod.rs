@@ -26,7 +26,7 @@ use crate::db::{Database, DbError};
 pub struct AppState {
     pub db: Database,
     pub crypto: Arc<CryptoBox>,
-    pub limiter: Arc<LoginLimiter>,
+    pub limiter: Arc<auth::LoginLimiter>,
     pub base_path: String,
     pub trust_proxy_headers: bool,
     pub cf_access_header: Option<String>,
@@ -176,7 +176,10 @@ pub fn build_router(state: AppState) -> Router {
         Router::new().nest(base_path.as_str(), api)
     };
     app.layer(TraceLayer::new_for_http())
-        .layer(TimeoutLayer::new(Duration::from_secs(30)))
+        .layer(TimeoutLayer::with_status_code(
+            StatusCode::REQUEST_TIMEOUT,
+            Duration::from_secs(30),
+        ))
         .layer(RequestBodyLimitLayer::new(1024 * 1024))
         .with_state(state)
 }
