@@ -21,19 +21,19 @@ pub struct LoginRequest {
 }
 
 #[derive(Debug, Serialize)]
-struct LoginResponse {
+pub struct LoginResponse {
     session_id: String,
     operator_label: String,
     expires_at: i64,
 }
 
 #[derive(Debug, Serialize)]
-struct OkResponse {
+pub struct OkResponse {
     ok: bool,
 }
 
 #[derive(Debug, Serialize)]
-struct SessionView {
+pub struct SessionView {
     id: String,
     operator_label: Option<String>,
     remote_ip: Option<String>,
@@ -45,7 +45,7 @@ struct SessionView {
 }
 
 #[derive(Debug, Serialize)]
-struct SessionsResponse {
+pub struct SessionsResponse {
     sessions: Vec<SessionView>,
 }
 

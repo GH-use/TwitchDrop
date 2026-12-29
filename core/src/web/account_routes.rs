@@ -13,12 +13,12 @@ use crate::db::{Account, AccountUpdateFull, DbError, NewAccount, NewAccountSecre
 const ALLOWED_PROXY_SCHEMES: [&str; 4] = ["http", "https", "socks5", "socks5h"];
 
 #[derive(Debug, Serialize)]
-struct OkResponse {
+pub struct OkResponse {
     ok: bool,
 }
 
 #[derive(Debug, Serialize)]
-struct AccountView {
+pub struct AccountView {
     id: i64,
     twitch_user_id: Option<String>,
     login: String,
@@ -36,7 +36,7 @@ struct AccountView {
 }
 
 #[derive(Debug, Serialize)]
-struct AccountsResponse {
+pub struct AccountsResponse {
     accounts: Vec<AccountView>,
 }
 
@@ -83,7 +83,7 @@ pub struct AuditQuery {
 }
 
 #[derive(Debug, Serialize)]
-struct AuditLogView {
+pub struct AuditLogView {
     id: i64,
     session_id: Option<String>,
     operator_label: Option<String>,
@@ -94,7 +94,7 @@ struct AuditLogView {
 }
 
 #[derive(Debug, Serialize)]
-struct AuditLogsResponse {
+pub struct AuditLogsResponse {
     items: Vec<AuditLogView>,
     total: i64,
     limit: i64,
